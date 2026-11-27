@@ -56,6 +56,9 @@ jobs:
       - name: Configure Bubblewrap
         run: |
           mkdir -p ~/.bubblewrap
+          # Bubblewrap expects <sdk>/tools/bin/sdkmanager (old layout); point it at the new cmdline-tools
+          [ -e "$ANDROID_HOME/tools/bin/sdkmanager" ] || { sudo rm -rf "$ANDROID_HOME/tools"; sudo ln -s "$ANDROID_HOME/cmdline-tools/latest" "$ANDROID_HOME/tools"; }
+          ls "$ANDROID_HOME/tools/bin" | head -5
           echo "{\"jdkPath\":\"$JAVA_HOME\",\"androidSdkPath\":\"$ANDROID_HOME\"}" > ~/.bubblewrap/config.json
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Generate Android project
