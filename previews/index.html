@@ -102,6 +102,10 @@
   <h2>Edit, save and special modes</h2>
   <div class="sheet" id="sheetB"></div>
 
+  <h2>The installed APK on Android</h2>
+  <p class="lead">Signed APK from GitHub Actions, installed on an Android 14 emulator. It opens full-screen with no browser address bar, uses the phone camera, and updated itself after a code push without reinstalling. (The emulator camera shows a virtual room, not paper.) <span class="bn">APK ইন্সটল করে টেস্ট করা হয়েছে।</span></p>
+  <div class="sheet" id="sheetC"></div>
+
   <h2>Offline text reading (OCR)</h2>
   <p class="lead">Bangla and English read together, fully offline, from a test image inside the app. <span class="bn">ইন্টারনেট ছাড়াই বাংলা ও ইংরেজি লেখা পড়া।</span></p>
   <pre class="ocr">আমার সোনার বাংলা, আমি তোমায় ভালোবাসি।
@@ -146,7 +150,15 @@ Invoice No: 2025-118 Total: 4,500 Taka
     document.getElementById(id).innerHTML = list.map(([f, c], i) =>
       `<figure class="shot"><img src="${f}.png" alt="${c}" loading="lazy" tabindex="0"><figcaption><span>${String(start + i).padStart(2, '0')}</span>${c}</figcaption></figure>`).join('');
   };
-  fill('sheetA', A, 1); fill('sheetB', B, 15);
+  const C = [
+    ['emu-01-apk-home', 'APK: full-screen, no address bar'],
+    ['emu-07-camera-updated', 'APK: phone camera running'],
+    ['emu-04-pages', 'APK: captured with Android takePhoto'],
+    ['emu-05-back-save', 'Phone Back: one step, asks for a name'],
+    ['emu-06-home-back', 'Home: press Back again to exit']
+  ];
+  fill('sheetA', A, 1); fill('sheetB', B, 15); fill('sheetC', C, 28);
+  document.querySelectorAll('#sheetC img').forEach(i => { i.style.aspectRatio = '1080 / 2400'; });
   const open = (img) => {
     const z = document.createElement('div');
     z.className = 'zoom';
