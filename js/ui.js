@@ -34,8 +34,15 @@ export const Nav = {
   stack: [],
   lastHomeBack: 0,
   init() {
-    history.replaceState({ n: -1 }, '');
-    history.pushState({ n: 0 }, '');
+    const st = history.state;
+    if (st && typeof st.n === 'number') {
+      // page was reloaded (e.g. after an update): reuse the existing entries, add none
+      if (st.n > 0) history.go(-st.n);
+      else if (st.n < 0) history.pushState({ n: 0 }, '');
+    } else {
+      history.replaceState({ n: -1 }, '');
+      history.pushState({ n: 0 }, '');
+    }
     window.addEventListener('popstate', (e) => {
       const d = e.state && typeof e.state.n === 'number' ? e.state.n : -1;
       // take the closed levels off first, so a handler may safely open a new level
