@@ -33,11 +33,11 @@ jobs:
           sed -i "s/__BUILD__/${GITHUB_SHA::10}/" _site/sw.js
           grep -n "const BUILD" _site/sw.js
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
   apk:
     needs: pages
