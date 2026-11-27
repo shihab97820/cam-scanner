@@ -3,3 +3,6 @@ tools/fixtures/
 *.keystore
 *.jks
 signing/
+android/*
+!android/twa-manifest.json
+dist/

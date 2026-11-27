@@ -1,0 +1,62 @@
+{
+  "packageId": "io.github.shihab97820.camscanner",
+  "host": "shihab97820.github.io",
+  "name": "Cam Scanner",
+  "launcherName": "Cam Scanner",
+  "display": "standalone",
+  "orientation": "portrait",
+  "themeColor": "#0F9D58",
+  "themeColorDark": "#111513",
+  "navigationColor": "#000000",
+  "navigationColorDark": "#000000",
+  "navigationDividerColor": "#000000",
+  "navigationDividerColorDark": "#000000",
+  "backgroundColor": "#F4F6F5",
+  "enableNotifications": false,
+  "startUrl": "/cam-scanner/",
+  "iconUrl": "https://shihab97820.github.io/cam-scanner/icons/icon-512.png",
+  "maskableIconUrl": "https://shihab97820.github.io/cam-scanner/icons/maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://shihab97820.github.io/cam-scanner/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://shihab97820.github.io/cam-scanner/",
+  "minSdkVersion": 21,
+  "shareTarget": {
+    "action": "/cam-scanner/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "images",
+          "accept": ["image/*"]
+        }
+      ]
+    }
+  },
+  "fingerprints": [
+    {
+      "name": "release",
+      "value": "B0:61:41:41:EE:44:96:D2:65:F0:8D:8A:55:AD:8D:E6:03:C3:A6:10:D6:58:50:70:3F:E9:A2:88:47:49:FB:F7"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": []
+}
