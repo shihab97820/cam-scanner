@@ -255,7 +255,7 @@ function updateCamThumb() {
   const n = S.doc ? S.doc.pages.length : 0;
   const t = $('#camThumb');
   t.querySelector('.badge').textContent = n;
-  t.classList.toggle('hidden', n === 0);
+  t.style.visibility = n === 0 ? 'hidden' : 'visible';
   if (n) {
     const p = S.pages.get(S.doc.pages[S.insertAt == null ? n - 1 : Math.max(0, S.insertAt - 1)]);
     if (p) t.querySelector('img').src = urlFor('cam:' + p.id, pageThumb(p));

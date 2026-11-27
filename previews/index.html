@@ -1,0 +1,162 @@
+<title>Cam Scanner Preview</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600&family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+  /* Layout: a contact sheet of phone screens, grouped by part of the app; scan-quality evidence first. */
+  :root {
+    --bg: #f3f5f4; --surface: #ffffff; --fg: #17201b; --muted: #5d6963; --line: #dfe5e2;
+    --accent: #0f9d58; --accent-soft: #e2f4ea; --warn: #b26a00; --warn-soft: #fff3df;
+    --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --body: "Inter", "Hind Siliguri", system-ui, sans-serif;
+    --bn: "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0f1412; --surface: #18201c; --fg: #e6ece8; --muted: #9aa8a1; --line: #29332e;
+    --accent: #2fc27a; --accent-soft: #163626; --warn: #f0b45a; --warn-soft: #3a2a12; color-scheme: dark } }
+  :root[data-theme="dark"] {
+    --bg: #0f1412; --surface: #18201c; --fg: #e6ece8; --muted: #9aa8a1; --line: #29332e;
+    --accent: #2fc27a; --accent-soft: #163626; --warn: #f0b45a; --warn-soft: #3a2a12; color-scheme: dark }
+  body { background: var(--bg); color: var(--fg); font: 15px/1.55 var(--body); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding-block: 28px 60px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  header.top { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+  h1 { font: 700 clamp(28px, 5vw, 40px)/1.1 var(--display); margin: 0; letter-spacing: -.01em; text-wrap: balance; }
+  h1 small { display: block; font: 500 14px/1.4 var(--body); color: var(--muted); letter-spacing: 0; margin-top: 6px; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .links a { font: 600 13px var(--body); color: var(--accent); text-decoration: none; border: 1px solid var(--line); background: var(--surface); padding: 7px 12px; border-radius: 8px; }
+  .links a:hover { border-color: var(--accent); }
+  h2 { font: 700 22px/1.2 var(--display); margin: 42px 0 6px; text-wrap: balance; }
+  .lead { color: var(--muted); margin: 0 0 18px; max-width: 70ch; }
+  .bn { font-family: var(--bn); }
+  .ba { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+  .ba figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+  .ba img { width: 100%; height: 460px; object-fit: contain; background: #888; border-radius: 6px; display: block; }
+  .ba figure.after img { background: #fff; }
+  figcaption { font-size: 13.5px; margin-top: 8px; }
+  figcaption b { font-weight: 600; }
+  .tag { display: inline-block; font: 600 11px var(--body); letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px 16px; }
+  .shot { margin: 0; min-width: 0; }
+  .shot img { width: 100%; aspect-ratio: 400 / 860; object-fit: cover; object-position: top; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.06); display: block; background: var(--surface); cursor: zoom-in; }
+  .shot figcaption { color: var(--fg); }
+  .shot figcaption span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-right: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--surface); }
+  .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; }
+  td.n { font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .ok { color: var(--accent); font-weight: 600; }
+  .bad { color: var(--warn); font-weight: 600; }
+  pre.ocr { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; font: 15px/1.6 var(--bn); margin: 0; }
+  .zoom { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 20; padding: 16px; }
+  .zoom img { max-height: 92vh; max-width: 100%; border-radius: 14px; }
+  .zoom p { color: #fff; text-align: center; margin: 10px 0 0; }
+  a:focus-visible, .shot img:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <h1>Cam Scanner<small>Preview of every screen, from the real app running in a phone-size browser with a simulated camera. <span class="bn">সব স্ক্রিন, আসল অ্যাপ থেকে নেওয়া।</span></small></h1>
+    <nav class="links">
+      <a href="https://shihab97820.github.io/cam-scanner/" target="_blank" rel="noopener">Open the app</a>
+      <a href="https://github.com/shihab97820/cam-scanner" target="_blank" rel="noopener">Source code</a>
+      <a href="https://github.com/shihab97820/cam-scanner/actions" target="_blank" rel="noopener">APK builds</a>
+    </nav>
+  </header>
+
+  <h2>Scan quality: before and after</h2>
+  <p class="lead">A photo of a wrinkled page on a wooden table with a hand shadow across it, straightened and cleaned by the Magic filter. <span class="bn">ভাঁজ ও ছায়াসহ ছবি → সোজা, সাদা, পরিষ্কার পেজ।</span></p>
+  <div class="ba">
+    <figure><img src="sample-before.jpg" alt="Original camera photo of a wrinkled page with a shadow" loading="lazy"><figcaption><span class="tag warn">Before</span><b>Camera photo</b> · 1.4 MB · tilted, wrinkled, shadow</figcaption></figure>
+    <figure class="after"><img src="sample-after-magic.jpg" alt="Scanned result: straight page, white background, dark text" loading="lazy"><figcaption><span class="tag">After</span><b>Magic filter</b> · 136 KB · edges found, flattened, shadow removed, photo colours kept</figcaption></figure>
+  </div>
+
+  <h2>Edge detection test</h2>
+  <p class="lead">78 synthetic phone photos (6 per surface). A hit means all 4 corners were found within 0.6% of the photo diagonal, about 2 px on a 2000 px photo. <span class="bn">৭৮টির মধ্যে ৭০টিতে কোণ নিখুঁতভাবে ধরা পড়েছে।</span></p>
+  <div class="tbl"><table>
+    <thead><tr><th>Surface / condition</th><th>Corners found</th><th>Typical error</th></tr></thead>
+    <tbody>
+      <tr><td>Dark table</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>White table</td><td class="n ok">6 / 6</td><td class="n">0.05%</td></tr>
+      <tr><td>Grey table</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>Wood grain</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>Dark table, wrinkled paper</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>White table, wrinkled paper</td><td class="n ok">5 / 6</td><td class="n">0.06%</td></tr>
+      <tr><td>Dark table, hand shadow</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>White table, hand shadow</td><td class="n ok">6 / 6</td><td class="n">0.05%</td></tr>
+      <tr><td>Dark table, low light + noise</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>White table, low light + noise</td><td class="n ok">5 / 6</td><td class="n">0.18%</td></tr>
+      <tr><td>Wood, wrinkled, shadow</td><td class="n ok">6 / 6</td><td class="n">0.04%</td></tr>
+      <tr><td>Grey table, blurry photo</td><td class="n ok">6 / 6</td><td class="n">0.05%</td></tr>
+      <tr><td>White on white, wrinkled, low light</td><td class="n bad">0 / 6</td><td>Hard case: drag the corners by hand</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Scanning</h2>
+  <p class="lead">Tap any screen to enlarge it.</p>
+  <div class="sheet" id="sheetA"></div>
+
+  <h2>Edit, save and special modes</h2>
+  <div class="sheet" id="sheetB"></div>
+
+  <h2>Offline text reading (OCR)</h2>
+  <p class="lead">Bangla and English read together, fully offline, from a test image inside the app. <span class="bn">ইন্টারনেট ছাড়াই বাংলা ও ইংরেজি লেখা পড়া।</span></p>
+  <pre class="ocr">আমার সোনার বাংলা, আমি তোমায় ভালোবাসি।
+বাংলাদেশ ব্যাংক, ঢাকা - ১০০০
+Invoice No: 2025-118 Total: 4,500 Taka
+তারিখ: ২৮/১১/২০২৬</pre>
+</div>
+
+<script>
+  const A = [
+    ['01-home-empty', 'Home, empty: big Scan button'],
+    ['02-camera-permission', 'Camera permission, short reason'],
+    ['03-camera-edge-detect', 'Scan screen: live edge detect, auto-capture ring'],
+    ['04-camera-after-capture', 'Batch: 2 pages captured'],
+    ['05-doc-pages', 'Pages: long-press to drag and reorder'],
+    ['06-page-view-magic', 'Page view: Magic filter'],
+    ['07-filters', 'Filters: Original, Magic, Gray, B&W'],
+    ['08-page-info', 'Info (i): file sizes'],
+    ['09-crop-adjust', 'Crop: 4 corners + edge handles'],
+    ['10-crop-loupe', 'Crop: magnifier while dragging'],
+    ['11-save-name', 'Save: type the file name'],
+    ['12-home-list', 'Home: saved documents'],
+    ['13-home-back-once', 'Back on Home: press again to exit'],
+    ['14-home-dark', 'Dark mode (follows phone)']
+  ];
+  const B = [
+    ['15-import-crop', 'Import from gallery: auto crop'],
+    ['16-edit-toolbar', 'Edit: tool bar scrolls sideways'],
+    ['17-edit-text', 'Text: Bangla + English, drag anywhere'],
+    ['18-sign-pad', 'Sign: draw with a finger'],
+    ['19-edit-sign-placed', 'Signature, marker, pen, date placed'],
+    ['20-edit-adjust', 'Adjust: brightness and contrast'],
+    ['21-page-edited', 'Edited page'],
+    ['22-pdf-compress', 'PDF: size limit, quality, before/after'],
+    ['23-ocr-text', 'Save as Text: offline OCR'],
+    ['24-id-front-done', 'ID card: front done, scan the back'],
+    ['25-id-card-page', 'ID card: both sides on one A4'],
+    ['26-book-detect', 'Book mode: open book detected'],
+    ['27-book-two-pages', 'Book mode: split into 2 pages']
+  ];
+  const fill = (id, list, start) => {
+    document.getElementById(id).innerHTML = list.map(([f, c], i) =>
+      `<figure class="shot"><img src="${f}.png" alt="${c}" loading="lazy" tabindex="0"><figcaption><span>${String(start + i).padStart(2, '0')}</span>${c}</figcaption></figure>`).join('');
+  };
+  fill('sheetA', A, 1); fill('sheetB', B, 15);
+  const open = (img) => {
+    const z = document.createElement('div');
+    z.className = 'zoom';
+    z.innerHTML = `<div><img src="${img.src}" alt=""><p>${img.alt}</p></div>`;
+    z.onclick = () => z.remove();
+    document.body.appendChild(z);
+  };
+  document.addEventListener('click', e => { const i = e.target.closest('.shot img'); if (i) open(i); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') document.querySelector('.zoom')?.remove();
+    if (e.key === 'Enter' && e.target.matches('.shot img')) open(e.target);
+  });
+</script>

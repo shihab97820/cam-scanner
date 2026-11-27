@@ -43,14 +43,21 @@ export const Nav = {
       for (let i = closed.length - 1; i >= 0; i--) { try { closed[i].onPop(); } catch (err) { console.error(err); } }
       if (d >= 0) { this.runAfter(); return; }
       // we went below the Home guard entry
-      const now = Date.now();
-      if (now - this.lastHomeBack < 2000) { history.back(); return; } // leave the app
-      this.lastHomeBack = now;
-      toast('Press back again to exit');
-      history.pushState({ n: 0 }, '');
+      if (closed.length) { this.restoreGuard(); return; }
+      // First Back on Home: warn, and leave no history for 2 s, so a second Back
+      // is handled by Android itself and closes the app (a script cannot close it).
+      toast('Press back again to exit', 2000);
+      clearTimeout(this.exitTimer);
+      this.exitTimer = setTimeout(() => this.restoreGuard(), 2000);
     });
   },
+  exitTimer: 0,
+  restoreGuard() {
+    clearTimeout(this.exitTimer); this.exitTimer = 0;
+    if (!history.state || history.state.n !== 0) history.pushState({ n: 0 }, '');
+  },
   push(name, onPop) {
+    if (this.exitTimer || !history.state || history.state.n < 0) this.restoreGuard();
     this.stack.push({ name, onPop });
     history.pushState({ n: this.stack.length }, '');
   },
