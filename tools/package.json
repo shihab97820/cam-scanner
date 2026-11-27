@@ -1,0 +1,9 @@
+{
+  "name": "cam-scanner-tools",
+  "private": true,
+  "description": "Dev-only test and preview tools (not part of the app)",
+  "devDependencies": {
+    "pngjs": "^7.0.0",
+    "puppeteer-core": "^23.11.1"
+  }
+}
