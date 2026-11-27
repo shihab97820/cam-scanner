@@ -64,13 +64,19 @@ function makeScene(cv, kind, seed, opts) {
   const surface = kind.split('+')[0];
   const fx = kind.split('+').slice(1);
   const bg = makeBackground(cv, R, surface, W, H);
-  const PW = 1240, PH = 1754;
-  const paper = makePaper(cv, R, PW, PH, true);
+  let PW = 1240, PH = 1754;
+  let paper = makePaper(cv, R, PW, PH, true);
+  if (opts.book) {
+    const p2 = makePaper(cv, R, PW, PH, false), v = new cv.MatVector(); v.push_back(paper); v.push_back(p2);
+    const both = new cv.Mat(); cv.hconcat(v, both); paper.delete(); p2.delete(); v.delete(); paper = both; PW *= 2;
+    const d = paper.data; // spine shadow
+    for (let y = 0; y < PH; y++) for (let x = PW / 2 - 90; x < PW / 2 + 90; x++) { const g = 1 - 0.55 * Math.exp(-Math.pow((x - PW / 2) / 35, 2)); const i = (y * PW + x) * 3; d[i] *= g; d[i + 1] *= g; d[i + 2] *= g; }
+  }
 
   // random perspective placement (portrait page in landscape frame -> rotate ~90 sometimes)
   const cx = W / 2 + (R() - 0.5) * W * 0.15, cy = H / 2 + (R() - 0.5) * H * 0.12;
-  const scale = (opts.fill || (0.62 + R() * 0.25)) * H / PH;
-  const ang = (R() - 0.5) * 0.5 + (R() < 0.3 ? Math.PI / 2 : 0);
+  const scale = (opts.fill || (0.62 + R() * 0.25)) * Math.min(H / PH, W / PW);
+  const ang = opts.ang != null ? opts.ang + (R() - 0.5) * 0.25 : opts.book ? (R() - 0.5) * 0.15 : (R() - 0.5) * 0.5 + (R() < 0.3 ? Math.PI / 2 : 0);
   const hw = PW * scale / 2, hh = PH * scale / 2;
   const base = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => ({
     x: cx + x * Math.cos(ang) - y * Math.sin(ang), y: cy + x * Math.sin(ang) + y * Math.cos(ang)

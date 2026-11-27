@@ -128,4 +128,5 @@ export function infoDlg(title, html) {
   $('#sheet').querySelector('button[data-v]').onclick = () => finishSheet(true);
   return p;
 }
+export function openCustomSheet(html) { openSheet(html, true); return $("#sheet"); }
 export function isSheetOpen() { return !!sheetResolve; }

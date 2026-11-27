@@ -2,7 +2,7 @@
  * docs:  { id, name, created, updated, pages: [pageId, ...] }
  * pages: { id, docId, src: Blob (original photo), quad, filter, rot, out: Blob, thumb: Blob, w, h }
  */
-const DB_NAME = 'camscanner', VERSION = 1;
+const DB_NAME = 'camscanner', VERSION = 2;
 let dbp = null;
 
 function open() {
@@ -13,6 +13,7 @@ function open() {
         const d = r.result;
         if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('pages')) d.createObjectStore('pages', { keyPath: 'id' }).createIndex('docId', 'docId');
+        if (!d.objectStoreNames.contains('signs')) d.createObjectStore('signs', { keyPath: 'id' });
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -34,6 +35,9 @@ export const DB = {
   async getPage(id) { return req((await store('pages', 'readonly')).get(id)); },
   async putPage(p) { return req((await store('pages', 'readwrite')).put(p)); },
   async deletePage(id) { return req((await store('pages', 'readwrite')).delete(id)); },
+  async allSigns() { const l = await req((await store('signs', 'readonly')).getAll()); return l.sort((a, b) => b.created - a.created); },
+  async putSign(s) { return req((await store('signs', 'readwrite')).put(s)); },
+  async deleteSign(id) { return req((await store('signs', 'readwrite')).delete(id)); },
   async deleteDoc(doc) {
     const d = await open();
     const tx = d.transaction(['docs', 'pages'], 'readwrite');

@@ -7,17 +7,22 @@
  */
 const BUILD = '__BUILD__';
 const APP_CACHE = 'cs-app-' + BUILD;
-const LIB_CACHE = 'cs-lib-v1'; // bump only when a file in LIBS changes
+const LIB_CACHE = 'cs-lib-v2'; // bump only when a file in LIBS changes
 const SHARE_CACHE = 'cs-share';
 
 const CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css',
   'js/app.js', 'js/ui.js', 'js/db.js', 'js/imgworker.js', 'js/camera.js', 'js/crop.js',
-  'js/worker.js', 'js/scan-core.js',
+  'js/worker.js', 'js/scan-core.js', 'js/editor.js', 'js/compose.js', 'js/export.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
 ];
-const LIBS = ['lib/opencv.js'];
+const LIBS = [
+  'lib/opencv.js',
+  'lib/tesseract/tesseract.min.js', 'lib/tesseract/worker.min.js',
+  'lib/tesseract/tesseract-core-simd-lstm.wasm.js', 'lib/tesseract/tesseract-core-lstm.wasm.js',
+  'lib/tesseract/lang/ben.traineddata.gz', 'lib/tesseract/lang/eng.traineddata.gz'
+];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {

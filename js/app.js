@@ -1,9 +1,12 @@
 /* Cam Scanner - main app controller */
-import { $, uid, icon, esc, fmtSize, fmtDate, toast, Nav, showScreen, confirmDlg, promptDlg, menuDlg, infoDlg } from './ui.js';
+import { $, uid, icon, esc, fmtSize, fmtDate, toast, Nav, showScreen, confirmDlg, promptDlg, menuDlg, infoDlg, openCustomSheet } from './ui.js';
 import { DB } from './db.js';
 import { ImgWorker } from './imgworker.js';
 import { Camera } from './camera.js';
 import { CropEditor } from './crop.js';
+import { Editor, signaturePad } from './editor.js';
+import { renderFinal, hasEdits, rotateEdits, pageBlob, pageThumb } from './compose.js';
+import { encodeAll, makePdf, download, safeName, shareFiles, canShareFiles, ocrPages } from './export.js';
 
 const FILTERS = [['original', 'Original'], ['magic', 'Magic'], ['gray', 'Gray'], ['bw', 'B&W']];
 const ls = {
@@ -45,7 +48,7 @@ let chain = Promise.resolve();
 function enqueue(fn) { const p = chain.then(fn); chain = p.catch(() => {}); return p; }
 
 function savePage(p) {
-  const { busy, ...rec } = p;
+  const { busy, _job, ...rec } = p;
   return DB.putPage(rec).catch(e => toast('Storage error: ' + e.message));
 }
 async function analyzePage(page) {
@@ -58,10 +61,18 @@ async function analyzePage(page) {
 async function renderPage(page) {
   const r = await procW().call('render', { key: page.id, blob: page.src, quad: page.quad, filter: page.filter, rot: page.rot });
   page.out = r.blob; page.thumb = r.thumb; page.w = r.w; page.h = r.h;
+  await updateFinal(page);
 }
+async function updateFinal(page) {
+  if (hasEdits(page.edits) && page.out) {
+    const f = await renderFinal(page);
+    page.final = f.blob; page.finalThumb = f.thumb;
+  } else { page.final = null; page.finalThumb = null; }
+}
+function waitPage(page) { return page._job || Promise.resolve(); }
 function processPage(page, analyze) {
   page.busy = true; refreshPage(page);
-  return enqueue(async () => {
+  return page._job = enqueue(async () => {
     try {
       if (analyze || page.sw == null) await analyzePage(page);
       await renderPage(page);
@@ -99,7 +110,7 @@ async function addPage(blob, extra = {}) {
   return p;
 }
 function docSize(doc, pages) {
-  let n = 0; doc.pages.forEach(id => { const p = pages.get(id); if (p && p.out) n += p.out.size; }); return n;
+  let n = 0; doc.pages.forEach(id => { const p = pages.get(id); if (p) n += pageBlob(p).size; }); return n;
 }
 
 /* ================= HOME ================= */
@@ -121,7 +132,7 @@ async function renderHome() {
       <div class="sub">${d.pages.length} page${d.pages.length > 1 ? 's' : ''} · ${fmtDate(d.updated)}</div></div>
       <button class="ib" data-more="${d.id}" aria-label="Menu">${icon('more')}</button></div>`).join('');
   for (const img of list.querySelectorAll('img[data-thumb]')) {
-    DB.getPage(img.dataset.thumb).then(p => { if (p && (p.thumb || p.src)) img.src = urlFor('home:' + p.id, p.thumb || p.src); });
+    DB.getPage(img.dataset.thumb).then(p => { if (p && pageThumb(p)) img.src = urlFor('home:' + p.id, pageThumb(p)); });
   }
 }
 $('#docList').addEventListener('click', async (e) => {
@@ -154,6 +165,8 @@ $('#homeSearchBtn').onclick = () => {
 $('#homeSearchInput').addEventListener('input', renderHome);
 $('#homeScan').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', S.mode === 'single' ? 'batch' : S.mode); };
 $('#homeSingle').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', 'single'); };
+$('#homeId').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', 'id'); };
+$('#homeBook').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', 'book'); };
 $('#homeImport').onclick = () => { newDoc(); S.insertAt = null; pickImages('home'); };
 
 /* ================= CAMERA ================= */
@@ -245,7 +258,7 @@ function updateCamThumb() {
   t.classList.toggle('hidden', n === 0);
   if (n) {
     const p = S.pages.get(S.doc.pages[S.insertAt == null ? n - 1 : Math.max(0, S.insertAt - 1)]);
-    if (p) t.querySelector('img').src = urlFor('cam:' + p.id, p.thumb || p.src);
+    if (p) t.querySelector('img').src = urlFor('cam:' + p.id, pageThumb(p));
   }
 }
 $('#camClose').onclick = () => Nav.back();
@@ -253,9 +266,16 @@ $('#camDone').onclick = () => Nav.back();
 $('#camThumb').onclick = () => Nav.back();
 $('#camAuto').onclick = () => { S.auto = !S.auto; ls.set('auto', S.auto ? '1' : '0'); updateAutoBtn(); toast(S.auto ? 'Auto capture on' : 'Auto capture off'); };
 $('#camTorch').onclick = async () => { await cam.setTorch(!cam.torch); updateTorchBtn(); };
-$('#camModes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setMode(b.dataset.mode); toast(b.dataset.mode === 'batch' ? 'Batch: scan many pages' : 'Single: scan one page and adjust'); } });
+$('#camModes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setMode(b.dataset.mode); toast(MODE_TIPS[b.dataset.mode]); idShots = []; } });
 $('#camShutter').onclick = () => capture('manual');
 
+const MODE_TIPS = {
+  batch: 'Batch: scan many pages',
+  single: 'Single: scan one page and adjust',
+  id: 'ID card: scan the front, then the back',
+  book: 'Book: scan an open book, it is split into 2 pages'
+};
+let idShots = [];
 function liveLoop() {
   if (!C.on) return;
   if (C.busy || C.capturing || Nav.top() !== 'camera' || video.readyState < 2 || !video.videoWidth) {
@@ -298,7 +318,7 @@ function onDetect(q, vw, vh) {
   } else C.steadyStart = 0;
   const prog = C.steadyStart ? (now - C.steadyStart) / 1000 : 0;
   if (C.capturing) return;
-  if (!q) { setHint(C.armed ? 'Looking for document…' : 'Place the next page'); setRing(0); return; }
+  if (!q) { setHint(S.mode === 'id' && idShots.length ? 'Now scan the BACK of the card' : C.armed ? 'Looking for document…' : 'Place the next page'); setRing(0); return; }
   if (S.auto && C.armed) {
     setRing(prog);
     setHint(steady ? 'Hold steady…' : 'Document found');
@@ -344,8 +364,10 @@ async function capture(how) {
     const { blob } = await cam.takePhoto();
     if (!blob) throw new Error('No image');
     const portrait = video.videoHeight > video.videoWidth;
-    const page = await addPage(blob, { portrait, filter: S.filter });
     C.armed = false; C.lastCapQuad = C.target; C.steadyStart = 0;
+    if (S.mode === 'id') { await captureId(blob, portrait); return; }
+    if (S.mode === 'book') { await captureBook(blob, portrait); return; }
+    const page = await addPage(blob, { portrait, filter: S.filter });
     updateCamThumb();
     if (S.mode === 'single') {
       openCrop(page, {
@@ -363,6 +385,43 @@ async function capture(how) {
   } finally {
     setTimeout(() => { C.capturing = false; }, 600);
   }
+}
+
+async function captureId(blob, portrait) {
+  idShots.push(blob);
+  if (idShots.length === 1) {
+    setHint('Now scan the BACK of the card');
+    toast('Front done. Turn the card over.', 2500);
+    return;
+  }
+  const blobs = idShots; idShots = [];
+  setHint('Making ID page…');
+  const r = await enqueue(() => procW().call('idcard', { blobs, filter: S.filter === 'original' ? 'magic' : S.filter }));
+  const page = await addPage(r.blob, { filter: 'original', quad: null, sw: r.w, sh: r.h });
+  page.quad = [{ x: 0, y: 0 }, { x: r.w - 1, y: 0 }, { x: r.w - 1, y: r.h - 1 }, { x: 0, y: r.h - 1 }];
+  if (r.found < 2) toast('Card edges were not clear; check the result', 3500);
+  processPage(page);
+  updateCamThumb();
+  setHint('ID page added');
+}
+async function captureBook(blob, portrait) {
+  setHint('Splitting pages…');
+  const key = uid();
+  const r = await enqueue(async () => {
+    // orientation check via a throw-away analyze, then split
+    const a = await procW().call('analyze', { key, blob, portrait });
+    return procW().call('book', { key, blob: a.blob || blob });
+  });
+  procW().call('drop', { key }).catch(() => {});
+  for (const [b, w] of [[r.left, r.lw], [r.right, r.rw]]) {
+    const page = await addPage(b, { filter: S.filter, sw: w, sh: r.h });
+    page.quad = [{ x: 0, y: 0 }, { x: w - 1, y: 0 }, { x: w - 1, y: r.h - 1 }, { x: 0, y: r.h - 1 }];
+    page.autoQuad = page.quad;
+    processPage(page);
+  }
+  if (!r.found) toast('Book edges not found; used the whole photo', 3000);
+  updateCamThumb();
+  setHint(S.doc.pages.length + ' pages');
 }
 
 /* ================= CROP ================= */
@@ -433,7 +492,7 @@ function renderDoc() {
   if (!doc.pages.length) { g.innerHTML = `<div class="empty" style="grid-column:1/-1">No pages. Tap Add to scan.</div>`; return; }
   g.innerHTML = doc.pages.map((id, i) => {
     const p = S.pages.get(id);
-    const src = p ? urlFor('t:' + id, p.thumb || p.src) : '';
+    const src = p ? urlFor('t:' + id, pageThumb(p)) : '';
     return `<div class="pg" data-id="${id}"><img src="${src}" alt="" draggable="false"><span class="num">${i + 1}</span>${p && p.busy ? '<div class="wait"><div class="spin"></div></div>' : ''}</div>`;
   }).join('');
 }
@@ -443,7 +502,7 @@ function refreshPage(p) {
   if (active === 'doc') {
     const tile = $(`#docGrid .pg[data-id="${p.id}"]`);
     if (tile) {
-      tile.querySelector('img').src = urlFor('t:' + p.id, p.thumb || p.src);
+      tile.querySelector('img').src = urlFor('t:' + p.id, pageThumb(p));
       const w = tile.querySelector('.wait');
       if (p.busy && !w) tile.insertAdjacentHTML('beforeend', '<div class="wait"><div class="spin"></div></div>');
       if (!p.busy && w) w.remove();
@@ -466,11 +525,9 @@ $('#docSave').onclick = async () => {
   Nav.back();
 };
 $('#docMore').onclick = async () => {
-  const v = await menuDlg([{ icon: 'edit', label: 'Rename', value: 'rename' }, { icon: 'trash', label: 'Delete document', value: 'delete' }]);
-  if (v === 'rename') {
-    const r = await promptDlg('Rename', S.doc.name || '', 'File name');
-    if (r && r.value) { S.doc.name = r.value; await DB.putDoc(S.doc); renderDoc(); }
-  } else if (v === 'delete') {
+  const v = await menuDlg([...SAVE_MENU, { icon: 'trash', label: 'Delete document', value: 'delete' }]);
+  if (v !== 'delete') { await saveAction(v, null); return; }
+  {
     if (await confirmDlg('Delete document?', `All ${S.doc.pages.length} page(s) will be deleted. This cannot be undone.`, 'Delete', true)) {
       await DB.deleteDoc(S.doc);
       S.doc.pages = [];
@@ -551,12 +608,13 @@ function showPage() {
   const p = curPage();
   if (!p) return;
   $('#pageTitle').textContent = `${S.cur + 1} / ${S.doc.pages.length}`;
-  $('#pageImg').src = urlFor('out:' + p.id, p.out || p.src);
+  $('#pageImg').src = urlFor('out:' + p.id, pageBlob(p));
   $('#pageBusy').classList.toggle('hidden', !p.busy);
   if (!$('#filterBar').classList.contains('hidden')) markFilter();
 }
 $('#pageBack').onclick = () => Nav.back();
-$('#pageRotate').onclick = () => { const p = curPage(); p.rot = (p.rot + 1) % 4; previews.delete(p.id); processPage(p); };
+$('#pageEdit').onclick = () => { closeFilterBar(); openEditor(curPage()); };
+function rotatePage(p) { p.rot = (p.rot + 1) % 4; if (p.edits) rotateEdits(p.edits, 1); previews.delete(p.id); return processPage(p); }
 $('#pageCrop').onclick = () => {
   const p = curPage();
   openCrop(p, { from: 'page', onNext: () => { previews.delete(p.id); processPage(p); Nav.back(); } });
@@ -575,10 +633,15 @@ $('#pageDelete').onclick = async () => {
   showPage();
 };
 $('#pageAdd').onclick = async () => {
-  const v = await menuDlg([{ icon: 'camplus', label: 'Scan new page', value: 'cam' }, { icon: 'image', label: 'Import new page', value: 'img' }]);
+  const v = await menuDlg([{ icon: 'camplus', label: 'Scan new page', value: 'cam' }, { icon: 'image', label: 'Import new page', value: 'img' },
+    { icon: 'layer', label: 'Place image on this page', value: 'top' }]);
   S.insertAt = S.cur + 1;
-  if (v === 'cam') openCamera('page', S.mode);
+  if (v === 'cam') openCamera('page', S.mode === 'id' || S.mode === 'book' ? 'batch' : S.mode);
   else if (v === 'img') pickImages('page');
+  else if (v === 'top') {
+    const f = await pickOne();
+    if (f) openEditor(curPage(), { addImage: f });
+  }
 };
 $('#pageInfo').onclick = () => {
   const p = curPage();
@@ -648,11 +711,15 @@ $('#filterBar').addEventListener('click', e => {
   if (!b) return;
   const p = curPage();
   if (p.filter === b.dataset.f) return;
-  p.filter = b.dataset.f;
-  S.filter = p.filter; ls.set('filter', p.filter);
+  setFilter(p, b.dataset.f);
   markFilter();
-  processPage(p);
 });
+
+function setFilter(p, f) {
+  p.filter = f;
+  S.filter = f; ls.set('filter', f);
+  return processPage(p);
+}
 
 /* ================= IMPORT (gallery) ================= */
 let importFrom = 'home';
@@ -710,6 +777,272 @@ async function checkShared() {
     if (files.length) { newDoc(); S.insertAt = null; await importFiles(files, 'home'); }
   } catch (e) { toast('Could not open shared image'); }
 }
+
+/* ================= EDIT ================= */
+let editorPage = null;
+const editor = new Editor({
+  waitPage,
+  closed() {
+    const p = editorPage; editorPage = null;
+    showScreen('page');
+    if (p) { previews.delete(p.id); showPage(); }
+  },
+  async saveEdits(p) {
+    await waitPage(p);
+    p.busy = true;
+    try { await updateFinal(p); } finally { p.busy = false; }
+    await savePage(p);
+    toast('Saved');
+  },
+  crop(p) {
+    return new Promise(res => {
+      openCrop(p, {
+        from: 'edit',
+        onNext: () => { previews.delete(p.id); processPage(p).then(res); Nav.back(); },
+        onCancel: () => res()
+      });
+    });
+  },
+  rotate(p) { return rotatePage(p); },
+  filterBar(el, p, after) {
+    el.innerHTML = FILTERS.map(([f, label]) => `<button data-f="${f}" class="${p.filter === f ? 'on' : ''}"><img alt=""><span>${label}</span></button>`).join('');
+    loadPreviews(p, (f, url) => { const im = el.querySelector(`[data-f="${f}"] img`); if (im) im.src = url; });
+    el.onclick = async e => {
+      const b = e.target.closest('button');
+      if (!b || p.filter === b.dataset.f) return;
+      el.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      await setFilter(p, b.dataset.f);
+      after();
+    };
+  },
+  listSigns: () => DB.allSigns().catch(() => []),
+  saveSign: (blob) => DB.putSign({ id: uid(), blob, created: Date.now() }),
+  deleteSign: (id) => DB.deleteSign(id),
+  drawSign: () => signaturePad(),
+  async importSign() {
+    const f = await pickOne();
+    if (!f) return null;
+    toast('Removing background…');
+    try { return (await enqueue(() => procW().call('sigclean', { blob: f }))).blob; } catch (e) { toast(e.message, 3000); return null; }
+  }
+});
+async function openEditor(p, opts) {
+  if (!p) return;
+  if (p.busy) { toast('Please wait, page is processing'); await waitPage(p); }
+  if (!p.out) { toast('This page could not be processed'); return; }
+  editorPage = p;
+  editor.open(p, opts);
+}
+function loadPreviews(p, cb) {
+  let pv = previews.get(p.id);
+  if (!pv) { pv = {}; previews.set(p.id, pv); }
+  for (const [f] of FILTERS) {
+    if (pv[f]) { cb(f, pv[f]); continue; }
+    enqueue(async () => {
+      if (pv[f]) return;
+      const r = await procW().call('render', { key: p.id, blob: p.src, quad: p.quad, filter: f, rot: p.rot, maxSide: 500, quality: 0.7 });
+      pv[f] = URL.createObjectURL(r.thumb);
+      cb(f, pv[f]);
+    }).catch(() => {});
+  }
+}
+function pickOne() {
+  return new Promise(res => {
+    const fi = $('#fileInput1');
+    fi.value = '';
+    const done = () => { window.removeEventListener('focus', onFocus); };
+    const onFocus = () => setTimeout(() => { if (!fi.files.length) { done(); res(null); } }, 800);
+    fi.onchange = () => { done(); res(fi.files[0] || null); };
+    window.addEventListener('focus', onFocus);
+    fi.click();
+  });
+}
+
+/* ================= SAVE & SHARE ================= */
+const SAVE_MENU = [
+  { icon: 'pdf', label: 'Save as PDF', value: 'pdf' },
+  { icon: 'image', label: 'Save as Image', value: 'img' },
+  { icon: 'text', label: 'Save as Text', value: 'txt' },
+  { icon: 'copy', label: 'Copy text', value: 'copy' },
+  { icon: 'edit', label: 'Rename', value: 'rename' }
+];
+$('#pageMore').onclick = async () => {
+  const v = await menuDlg([...SAVE_MENU.slice(0, 4), { icon: 'share', label: 'Share this page', value: 'sharepage' }, SAVE_MENU[4]]);
+  if (v === 'sharepage') {
+    const p = curPage();
+    const name = safeName(S.doc.name || 'Scan') + '-' + (S.cur + 1) + '.jpg';
+    try { await shareFiles([new File([pageBlob(p)], name, { type: 'image/jpeg' })], name); } catch (e) { toast(e.message, 3000); }
+    return;
+  }
+  await saveAction(v, [curPage()]);
+};
+$('#docPdf').onclick = () => saveAction('pdf', null);
+$('#docShare').onclick = () => saveAction('pdf', null, true);
+
+function docPages(only) { return only || S.doc.pages.map(id => S.pages.get(id)).filter(Boolean); }
+async function ensureReady(pages) {
+  if (pages.some(p => p.busy)) { toast('Finishing pages…'); await Promise.all(pages.map(waitPage)); }
+  const bad = pages.filter(p => !p.out);
+  if (bad.length) throw new Error('Some pages could not be processed');
+}
+async function askName() {
+  const r = await promptDlg('File name', S.doc.name || '', 'Type a file name', 'Next');
+  if (!r || !r.value) return null;
+  if (r.value !== S.doc.name) { S.doc.name = r.value; await DB.putDoc(S.doc); $('#docTitle').textContent = r.value; }
+  return r.value;
+}
+async function saveAction(v, only, shareFirst) {
+  if (!v) return;
+  if (v === 'rename') {
+    const r = await promptDlg('Rename', S.doc.name || '', 'File name');
+    if (r && r.value) { S.doc.name = r.value; await DB.putDoc(S.doc); $('#docTitle').textContent = r.value; toast('Renamed'); }
+    return;
+  }
+  const pages = docPages(only);
+  if (!pages.length) { toast('No pages'); return; }
+  try { await ensureReady(pages); } catch (e) { toast(e.message); return; }
+  if (v === 'pdf') return pdfDialog(pages, shareFirst);
+  if (v === 'img') return imageDialog(pages);
+  if (v === 'txt' || v === 'copy') return textDialog(pages, v === 'copy');
+}
+
+/* --- PDF --- */
+async function pdfDialog(pages, shareFirst) {
+  const name = await askName();
+  if (!name) return;
+  const original = pages.reduce((n, p) => n + pageBlob(p).size, 0);
+  const o = { size: ls.get('pdfSize', 'a4'), limit: +ls.get('pdfLimit', '0'), q: +ls.get('pdfQ', '85') };
+  const html = `<h3>Save as PDF</h3>
+    <div class="opt-label">Page size</div>
+    <div class="chips" id="pSize">${[['a4', 'A4'], ['letter', 'Letter'], ['fit', 'Original']].map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
+    <div class="opt-label">Max file size</div>
+    <div class="chips" id="pLimit">${[[0, 'No limit'], [2097152, '2 MB'], [1048576, '1 MB'], [512000, '500 KB'], [204800, '200 KB']].map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
+    <div class="opt-label">Quality: <b id="pQv">${o.q}</b></div>
+    <input type="range" id="pQ" min="20" max="100" step="5" value="${o.q}">
+    <div class="size-line" id="pInfo">Before: <b>${fmtSize(original)}</b> · After: <b id="pAfter">…</b></div>
+    <div class="progress hidden" id="pProg"><i></i></div>
+    <div class="row wrap"><button class="btn sec" data-v="cancel">Cancel</button>
+      <button class="btn sec" data-v="share">${icon('share')} Share</button><button class="btn pri" data-v="save">Save</button></div>`;
+  const ui = await customSheet(html);
+  const mark = () => {
+    ui.querySelectorAll('#pSize button').forEach(b => b.classList.toggle('on', b.dataset.k === o.size));
+    ui.querySelectorAll('#pLimit button').forEach(b => b.classList.toggle('on', +b.dataset.k === o.limit));
+  };
+  mark();
+  let result = null, token = 0;
+  const compute = async () => {
+    const my = ++token;
+    result = null;
+    ui.querySelector('#pAfter').textContent = 'calculating…';
+    const prog = ui.querySelector('#pProg');
+    prog.classList.remove('hidden');
+    const enc = await encodeAll(pages, { quality: o.q / 100, limit: o.limit, onStep: f => { prog.firstChild.style.width = Math.round(f * 100) + '%'; } });
+    if (my !== token) return;
+    const pdf = await makePdf(enc.enc, o.size, name);
+    if (my !== token) return;
+    result = pdf;
+    prog.classList.add('hidden');
+    ui.querySelector('#pAfter').textContent = fmtSize(pdf.size) + (o.limit && pdf.size > o.limit ? ' (smallest possible)' : '');
+  };
+  let timer = 0;
+  const later = () => { clearTimeout(timer); timer = setTimeout(compute, 350); };
+  ui.querySelector('#pSize').onclick = e => { const b = e.target.closest('button'); if (b) { o.size = b.dataset.k; ls.set('pdfSize', o.size); mark(); later(); } };
+  ui.querySelector('#pLimit').onclick = e => { const b = e.target.closest('button'); if (b) { o.limit = +b.dataset.k; ls.set('pdfLimit', o.limit); mark(); later(); } };
+  ui.querySelector('#pQ').oninput = e => { o.q = +e.target.value; ui.querySelector('#pQv').textContent = o.q; ls.set('pdfQ', o.q); later(); };
+  compute();
+  const act = async (how) => {
+    while (!result) await new Promise(r => setTimeout(r, 150));
+    const file = new File([result], safeName(name) + '.pdf', { type: 'application/pdf' });
+    if (how === 'share') {
+      try { await shareFiles([file], name); } catch (e) { toast(e.message, 3000); }
+    } else { download(file, file.name); toast('Saved to Downloads: ' + file.name, 3000); }
+  };
+  ui.querySelector('[data-v=cancel]').onclick = () => Nav.back();
+  ui.querySelector('[data-v=save]').onclick = () => act('save');
+  ui.querySelector('[data-v=share]').onclick = () => act('share');
+  if (shareFirst) act('share');
+}
+
+/* --- images --- */
+async function imageDialog(pages) {
+  const name = await askName();
+  if (!name) return;
+  const original = pages.reduce((n, p) => n + pageBlob(p).size, 0);
+  let q = +ls.get('imgQ', '90');
+  const ui = await customSheet(`<h3>Save as Image</h3>
+    <p>${pages.length} JPG image${pages.length > 1 ? 's' : ''}. Saved images appear in your Gallery (Downloads).</p>
+    <div class="opt-label">Quality: <b id="iQv">${q}</b></div>
+    <input type="range" id="iQ" min="20" max="100" step="5" value="${q}">
+    <div class="size-line">Before: <b>${fmtSize(original)}</b> · After: <b id="iAfter">…</b></div>
+    <div class="row wrap"><button class="btn sec" data-v="cancel">Cancel</button>
+      <button class="btn sec" data-v="share">${icon('share')} Share</button><button class="btn pri" data-v="save">Save</button></div>`);
+  let enc = null, token = 0, timer = 0;
+  const compute = async () => {
+    const my = ++token; enc = null;
+    ui.querySelector('#iAfter').textContent = 'calculating…';
+    const r = await encodeAll(pages, { quality: q / 100 });
+    if (my !== token) return;
+    enc = r; ui.querySelector('#iAfter').textContent = fmtSize(r.total);
+  };
+  ui.querySelector('#iQ').oninput = e => { q = +e.target.value; ui.querySelector('#iQv').textContent = q; ls.set('imgQ', q); clearTimeout(timer); timer = setTimeout(compute, 350); };
+  compute();
+  const files = () => enc.enc.map((e, i) => new File([e.blob], safeName(name) + (pages.length > 1 ? '-' + (i + 1) : '') + '.jpg', { type: 'image/jpeg' }));
+  const act = async (how) => {
+    while (!enc) await new Promise(r => setTimeout(r, 150));
+    const fs = files();
+    if (how === 'share') { try { await shareFiles(fs, name); } catch (e) { toast(e.message, 3000); } return; }
+    for (const f of fs) { download(f, f.name); await new Promise(r => setTimeout(r, 400)); }
+    toast(`Saved ${fs.length} image${fs.length > 1 ? 's' : ''}`, 2500);
+  };
+  ui.querySelector('[data-v=cancel]').onclick = () => Nav.back();
+  ui.querySelector('[data-v=save]').onclick = () => act('save');
+  ui.querySelector('[data-v=share]').onclick = () => act('share');
+}
+
+/* --- OCR text --- */
+async function textDialog(pages, copyOnly) {
+  const ui = await customSheet(`<h3>${copyOnly ? 'Copy text' : 'Save as Text'}</h3>
+    <p id="tStatus">Reading text (Bangla + English)…</p>
+    <div class="progress" id="tProg"><i></i></div>
+    <textarea class="ocr-text hidden" id="tText" spellcheck="false"></textarea>
+    <div class="row wrap"><button class="btn sec" data-v="cancel">Close</button>
+      <button class="btn sec" data-v="copy" disabled>${icon('copy')} Copy</button>
+      <button class="btn sec" data-v="share" disabled>${icon('share')}</button>
+      <button class="btn pri" data-v="save" disabled>Save .txt</button></div>`);
+  ui.querySelector('[data-v=cancel]').onclick = () => Nav.back();
+  let text = '';
+  try {
+    text = await ocrPages(pages, (f, label) => {
+      const st = ui.querySelector('#tStatus'); if (!st) return;
+      st.textContent = label; ui.querySelector('#tProg i').style.width = Math.round(f * 100) + '%';
+    });
+  } catch (e) {
+    const st = ui.querySelector('#tStatus'); if (st) st.textContent = 'Text reading failed: ' + e.message;
+    return;
+  }
+  if (!ui.isConnected || !ui.querySelector('#tText')) return;
+  ui.querySelector('#tProg').classList.add('hidden');
+  ui.querySelector('#tStatus').textContent = text.trim() ? 'You can correct the text before saving.' : 'No text found on this page.';
+  const ta = ui.querySelector('#tText');
+  ta.value = text; ta.classList.remove('hidden');
+  ui.querySelectorAll('button[disabled]').forEach(b => { b.disabled = false; });
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(ta.value); toast('Text copied'); }
+    catch (e) { ta.select(); document.execCommand('copy'); toast('Text copied'); }
+  };
+  ui.querySelector('[data-v=copy]').onclick = copy;
+  const file = async () => new File([ta.value], safeName(S.doc.name || 'Scan') + '.txt', { type: 'text/plain' });
+  ui.querySelector('[data-v=save]').onclick = async () => {
+    if (!S.doc.name) { const n = await askName(); if (!n) return; }
+    const f = await file(); download(f, f.name); toast('Saved: ' + f.name, 2500);
+  };
+  ui.querySelector('[data-v=share]').onclick = async () => { try { await shareFiles([await file()], 'Text'); } catch (e) { toast(e.message, 3000); } };
+  if (copyOnly && text.trim()) copy();
+}
+
+/* generic sheet with custom HTML; resolves with the sheet element once shown */
+function customSheet(html) { return Promise.resolve(openCustomSheet(html)); }
+
 
 /* ================= start ================= */
 Nav.init();

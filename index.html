@@ -40,6 +40,22 @@
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
     <symbol id="i-doc" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h5"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 15-6.7L21 13"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 15h3"/></symbol>
+    <symbol id="i-sign" viewBox="0 0 24 24"><path d="M3 17c3-1 4-8 6-8s1 7 3 7 3-4 5-4 2 2 4 2"/><path d="M3 21h18"/></symbol>
+    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21z"/><path d="M22 21H7M5.5 11.5l7 7"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+    <symbol id="i-marker" viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></symbol>
+    <symbol id="i-id" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M14 10h4M14 14h4M5 16.5c.6-1.3 1.7-2 3-2s2.4.7 3 2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h12"/></symbol>
+    <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 17v-4h1.5a1.2 1.2 0 0 1 0 2.5H8M13 13v4h1a2 2 0 0 0 0-4z"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 12h8M8 16h8M8 20h5"/></symbol>
+    <symbol id="i-layer" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/><path d="M10 11v6M7 14h6"/></symbol>
   </defs>
 </svg>
 
@@ -55,8 +71,10 @@
     <main class="scroll" id="docList"></main>
     <nav class="bottom">
       <button class="tb" id="homeImport"><svg class="ic"><use href="#i-image"/></svg><span>Import</span></button>
+      <button class="tb" id="homeBook"><svg class="ic"><use href="#i-book"/></svg><span>Book</span></button>
       <button class="fab" id="homeScan" aria-label="Scan"><svg class="ic"><use href="#i-camplus"/></svg></button>
       <button class="tb" id="homeSingle"><svg class="ic"><use href="#i-file"/></svg><span>Single</span></button>
+      <button class="tb" id="homeId"><svg class="ic"><use href="#i-id"/></svg><span>ID</span></button>
     </nav>
   </section>
 
@@ -77,6 +95,8 @@
     <div class="cam-modes" id="camModes">
       <button data-mode="single">Single</button>
       <button data-mode="batch" class="on">Batch</button>
+      <button data-mode="id">ID card</button>
+      <button data-mode="book">Book</button>
     </div>
     <nav class="bottom cam-bottom">
       <button class="cam-thumb" id="camThumb" aria-label="Review"><img alt=""><b class="badge">0</b></button>
@@ -116,6 +136,8 @@
     <nav class="bottom">
       <button class="tb" id="docAddCam"><svg class="ic"><use href="#i-camplus"/></svg><span>Add</span></button>
       <button class="tb" id="docAddImg"><svg class="ic"><use href="#i-image"/></svg><span>Import</span></button>
+      <button class="tb" id="docPdf"><svg class="ic"><use href="#i-pdf"/></svg><span>PDF</span></button>
+      <button class="tb" id="docShare"><svg class="ic"><use href="#i-share"/></svg><span>Share</span></button>
       <button class="tb accent" id="docSave"><svg class="ic"><use href="#i-check"/></svg><span>Save</span></button>
     </nav>
   </section>
@@ -127,6 +149,7 @@
       <div class="title" id="pageTitle">1 / 1</div>
       <div class="spacer"></div>
       <button class="ib" id="pageInfo" aria-label="Info"><svg class="ic"><use href="#i-info"/></svg></button>
+      <button class="ib" id="pageMore" aria-label="Menu"><svg class="ic"><use href="#i-more"/></svg></button>
     </header>
     <div class="page-stage" id="pageStage">
       <img id="pageImg" alt="">
@@ -134,8 +157,8 @@
     </div>
     <div class="filters hidden" id="filterBar"></div>
     <nav class="bottom">
+      <button class="tb" id="pageEdit"><svg class="ic"><use href="#i-edit"/></svg><span>Edit</span></button>
       <button class="tb" id="pageCrop"><svg class="ic"><use href="#i-crop"/></svg><span>Crop</span></button>
-      <button class="tb" id="pageRotate"><svg class="ic"><use href="#i-rotate"/></svg><span>Rotate</span></button>
       <button class="tb" id="pageFilter"><svg class="ic"><use href="#i-wand"/></svg><span>Filter</span></button>
       <button class="tb" id="pageAdd"><svg class="ic"><use href="#i-camplus"/></svg><span>Add</span></button>
       <button class="tb" id="pageDelete"><svg class="ic"><use href="#i-trash"/></svg><span>Delete</span></button>
@@ -143,9 +166,50 @@
   </section>
 </div>
 
+<!-- EDIT -->
+<section id="edit" class="screen dark" style="position:fixed">
+  <header class="bar">
+    <button class="ib" id="edBack" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="title">Edit</div>
+    <div class="spacer"></div>
+    <button class="tb sm" id="edUndo"><svg class="ic"><use href="#i-undo"/></svg><span>Undo</span></button>
+    <button class="tb sm" id="edRedo"><svg class="ic"><use href="#i-redo"/></svg><span>Redo</span></button>
+    <button class="tb sm accent" id="edDone"><svg class="ic"><use href="#i-check"/></svg><span>Done</span></button>
+  </header>
+  <div class="ed-stage" id="edStage"><canvas id="edCanvas"></canvas></div>
+  <div class="ed-panel hidden" id="edPanel"></div>
+  <nav class="bottom ed-tools" id="edTools">
+    <button class="tb" data-tool="crop"><svg class="ic"><use href="#i-crop"/></svg><span>Crop</span></button>
+    <button class="tb" data-tool="rotate"><svg class="ic"><use href="#i-rotate"/></svg><span>Rotate</span></button>
+    <button class="tb" data-tool="filter"><svg class="ic"><use href="#i-wand"/></svg><span>Filter</span></button>
+    <button class="tb" data-tool="adjust"><svg class="ic"><use href="#i-sliders"/></svg><span>Adjust</span></button>
+    <button class="tb" data-tool="text"><svg class="ic"><use href="#i-type"/></svg><span>Text</span></button>
+    <button class="tb" data-tool="date"><svg class="ic"><use href="#i-cal"/></svg><span>Date</span></button>
+    <button class="tb" data-tool="sign"><svg class="ic"><use href="#i-sign"/></svg><span>Sign</span></button>
+    <button class="tb" data-tool="erase"><svg class="ic"><use href="#i-eraser"/></svg><span>Erase</span></button>
+    <button class="tb" data-tool="pen"><svg class="ic"><use href="#i-pen"/></svg><span>Draw</span></button>
+    <button class="tb" data-tool="hl"><svg class="ic"><use href="#i-marker"/></svg><span>Marker</span></button>
+  </nav>
+</section>
+
+<!-- SIGNATURE PAD -->
+<div id="signPad" class="signpad hidden">
+  <header class="bar">
+    <button class="ib" id="signCancel" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="title">Sign</div>
+    <div class="spacer"></div>
+    <button class="sw on" data-sc="#111111" style="background:#111"></button>
+    <button class="sw" data-sc="#1a3fbf" style="background:#1a3fbf"></button>
+    <button class="tb sm" id="signClear"><svg class="ic"><use href="#i-eraser"/></svg><span>Clear</span></button>
+    <button class="tb sm accent" id="signSave"><svg class="ic"><use href="#i-check"/></svg><span>Save</span></button>
+  </header>
+  <div class="signpad-area"><canvas id="signCanvas"></canvas><div class="signpad-line">Sign above the line</div></div>
+</div>
+
 <div id="sheetWrap" class="sheet-wrap hidden"><div class="sheet" id="sheet"></div></div>
 <div id="toast" class="toast"></div>
 <input type="file" id="fileInput" accept="image/*" multiple hidden>
+<input type="file" id="fileInput1" accept="image/*" hidden>
 
 <script src="js/app.js" type="module"></script>
 </body>

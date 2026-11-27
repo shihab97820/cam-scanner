@@ -17,17 +17,19 @@ async function loadCV() {
   const out = path.join(__dirname, 'fixtures');
   fs.mkdirSync(out, { recursive: true });
   // portrait phone photo 1440x1920
-  const { img } = makeScene(cv, kind, seed, { W: 1920, H: 1440, fill: 0.8 });
+  const book = process.argv[4] === 'book';
+  const { img } = makeScene(cv, kind, seed, { W: 1920, H: 1440, fill: 0.8, book, ang: book ? null : -Math.PI / 2 });
   const rot = new cv.Mat();
-  cv.rotate(img, rot, cv.ROTATE_90_CLOCKWISE);
+  if (book) img.copyTo(rot); else cv.rotate(img, rot, cv.ROTATE_90_CLOCKWISE);
+  const tag = book ? '-book' : '';
   const W = rot.cols, H = rot.rows;
   // JPEG via the browser-free route: write PPM then let the screenshot tool convert? Keep it simple: PNG.
   const { PNG } = require('pngjs');
   const png = new PNG({ width: W, height: H });
   Buffer.from(rot.data).copy(png.data);
-  fs.writeFileSync(path.join(out, 'scene.png'), PNG.sync.write(png));
+  fs.writeFileSync(path.join(out, 'scene' + tag + '.png'), PNG.sync.write(png));
   // y4m (YUV 4:2:0) for --use-file-for-fake-video-capture
-  const vw = 960, vh = 1280;
+  const vw = book ? 1280 : 960, vh = book ? 960 : 1280;
   const small = new cv.Mat();
   cv.resize(rot, small, new cv.Size(vw, vh), 0, 0, cv.INTER_AREA);
   const d = small.data;
@@ -44,6 +46,6 @@ async function loadCV() {
   const frames = [];
   frames.push(Buffer.from(`YUV4MPEG2 W${vw} H${vh} F30:1 Ip A1:1 C420jpeg\n`));
   for (let f = 0; f < 30; f++) frames.push(Buffer.from('FRAME\n'), Y, U, V);
-  fs.writeFileSync(path.join(out, 'camera.y4m'), Buffer.concat(frames));
+  fs.writeFileSync(path.join(out, 'camera' + tag + '.y4m'), Buffer.concat(frames));
   console.log('fixtures written', W, H);
 })();

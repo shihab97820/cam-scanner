@@ -17,8 +17,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
       `--use-file-for-fake-video-capture=${path.join(FIX, 'camera.y4m')}`, '--no-sandbox']
   });
-  const page = await browser.newPage();
-  const errors = [];
+  const page = await browser.newPage(); global.__page = page;
+  const errors = []; global.__errs = errors;
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
@@ -40,7 +40,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await shot('03-camera-edge-detect');
   await waitFor(() => +document.querySelector('#camThumb .badge').textContent >= 1, 30000);
   console.log('auto-capture fired');
-  await sleep(500);
+  await sleep(1200);
   await click('#camShutter'); // a second page with the manual shutter
   await waitFor(() => +document.querySelector('#camThumb .badge').textContent >= 2, 30000);
   await sleep(300);
@@ -137,4 +137,4 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   console.log('console errors:', errors.length ? errors : 'none');
   await browser.close();
-})().catch(e => { console.error('FAILED', e); process.exit(1); });
+})().catch(async e => { console.error('FAILED', e.message, global.__errs); try { const p = global.__page; console.error(await p.evaluate(() => ({ hint: document.querySelector('#camHint').textContent, badge: document.querySelector('#camThumb .badge').textContent, mode: localStorage.mode, active: document.querySelector('.screen.active').id }))); await p.screenshot({ path: 'C:/Users/USER/AppData/Local/Temp/fail.png' }); } catch (x) { console.error(x.message); } process.exit(1); });
