@@ -14,7 +14,7 @@ const CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css',
   'js/app.js', 'js/ui.js', 'js/db.js', 'js/imgworker.js', 'js/camera.js', 'js/crop.js',
-  'js/worker.js', 'js/scan-core.js', 'js/editor.js', 'js/compose.js', 'js/export.js',
+  'js/worker.js', 'js/scan-core.js', 'js/editor.js', 'js/compose.js', 'js/export.js', 'js/update.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
 ];
 const LIBS = [
@@ -92,5 +92,6 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   if (req.method === 'POST' && url.pathname.endsWith('/share-target')) { e.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
+  if (url.pathname.includes('/apk/')) return; // update downloads: always straight from the network, never cached
   e.respondWith(isLib(url) ? cacheFirst(req) : networkFirst(req));
 });

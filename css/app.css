@@ -192,3 +192,17 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .sheet .row.wrap { flex-wrap: wrap; }
 .bottom .tb { min-width: 52px; }
 .cam-modes { flex-wrap: wrap; padding: 0 8px; }
+
+/* update notice + dialog */
+.upd-note { position: absolute; left: 12px; right: 12px; bottom: calc(96px + var(--safe-b)); display: flex; align-items: center; background: var(--card); border: 1px solid var(--accent); border-radius: 14px; box-shadow: var(--shadow); z-index: 4; }
+.upd-open { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 14px; color: var(--accent); font-weight: 600; font-size: 14px; text-align: left; }
+.upd-note .ib { width: 40px; height: 40px; color: var(--muted); }
+.upd-ver { margin-bottom: 6px !important; }
+.upd-notes { margin: 0 0 10px; padding-left: 20px; max-height: 32vh; overflow-y: auto; font-size: 14px; }
+.upd-notes li { margin: 3px 0; }
+.upd-steps { padding-left: 20px; font-size: 14px; margin: 4px 0 10px; }
+.upd-steps li { margin: 6px 0; }
+.upd-safe { font-size: 13px; color: var(--accent) !important; margin: 0 0 12px !important; }
+.upd-status { font-size: 13px; margin: 0 0 12px !important; font-variant-numeric: tabular-nums; }
+.link-btn { display: inline-flex; align-items: center; text-decoration: none; }
+.btn .ic { width: 18px; height: 18px; vertical-align: -3px; }

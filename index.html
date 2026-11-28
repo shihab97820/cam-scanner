@@ -56,6 +56,7 @@
     <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 17v-4h1.5a1.2 1.2 0 0 1 0 2.5H8M13 13v4h1a2 2 0 0 0 0-4z"/></symbol>
     <symbol id="i-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 12h8M8 16h8M8 20h5"/></symbol>
     <symbol id="i-layer" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/><path d="M10 11v6M7 14h6"/></symbol>
+    <symbol id="i-update" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></symbol>
   </defs>
 </svg>
 
@@ -66,9 +67,11 @@
       <div class="brand"><svg class="ic brand-ic"><use href="#i-scan"/></svg><span>Cam Scanner</span></div>
       <div class="spacer"></div>
       <button class="ib" id="homeSearchBtn" aria-label="Search"><svg class="ic"><use href="#i-search"/></svg></button>
+      <button class="ib" id="homeMore" aria-label="Menu"><svg class="ic"><use href="#i-more"/></svg></button>
     </header>
     <div class="searchbar hidden" id="homeSearch"><input id="homeSearchInput" type="search" placeholder="Search" autocomplete="off"></div>
     <main class="scroll" id="docList"></main>
+    <div class="upd-note hidden" id="updNote"><button class="upd-open" id="updOpen"><svg class="ic"><use href="#i-update"/></svg><span id="updNoteText">Update available</span></button><button class="ib" id="updClose" aria-label="Hide"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <nav class="bottom">
       <button class="tb" id="homeImport"><svg class="ic"><use href="#i-image"/></svg><span>Import</span></button>
       <button class="tb" id="homeBook"><svg class="ic"><use href="#i-book"/></svg><span>Book</span></button>

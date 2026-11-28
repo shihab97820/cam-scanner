@@ -6,3 +6,4 @@ signing/
 android/*
 !android/twa-manifest.json
 dist/
+apk/

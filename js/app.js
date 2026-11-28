@@ -6,6 +6,7 @@ import { Camera } from './camera.js';
 import { CropEditor } from './crop.js';
 import { Editor, signaturePad } from './editor.js';
 import { renderFinal, hasEdits, rotateEdits, pageBlob, pageThumb } from './compose.js';
+import { readLaunchVersion, installedVersion, inApp, latestRelease, downloadApk, quietCheck, DIRECT_APK } from './update.js';
 import { encodeAll, makePdf, download, safeName, shareFiles, canShareFiles, ocrPages } from './export.js';
 
 const FILTERS = [['original', 'Original'], ['magic', 'Magic'], ['gray', 'Gray'], ['bw', 'B&W']];
@@ -1044,10 +1045,106 @@ async function textDialog(pages, copyOnly) {
 function customSheet(html) { return Promise.resolve(openCustomSheet(html)); }
 
 
+/* ================= UPDATES ================= */
+$('#homeMore').onclick = async () => {
+  const v = await menuDlg([{ icon: 'update', label: 'Check for update', value: 'update' }]);
+  if (v === 'update') updateDialog();
+};
+$('#updOpen').onclick = () => { $('#updNote').classList.add('hidden'); updateDialog(S.pendingRelease); };
+$('#updClose').onclick = () => $('#updNote').classList.add('hidden');
+
+function notesHtml(notes) {
+  const lines = String(notes || '').split('\n').map(l => l.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean).slice(0, 12);
+  return lines.length ? `<ul class="upd-notes">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '<p>Small improvements.</p>';
+}
+async function updateDialog(known) {
+  const ui = await customSheet(`<h3>Check for update</h3><p id="uBody">Checking…</p><div class="row" id="uRow"><button class="btn sec" data-v="close">Close</button></div>`);
+  const body = ui.querySelector('#uBody').parentNode;
+  const closeBtn = () => { ui.querySelector('[data-v=close]').onclick = () => Nav.back(); };
+  closeBtn();
+  const have = installedVersion();
+  if (!inApp()) {
+    body.innerHTML = `<h3>You're up to date</h3>
+      <p>You are using the web version, which updates itself automatically.</p>
+      <p>Want the Android app? Download it here:</p>
+      <div class="row"><button class="btn sec" data-v="close">Close</button><a class="btn pri link-btn" href="${DIRECT_APK}" target="_blank" rel="noopener">Get Android app</a></div>`;
+    closeBtn();
+    return;
+  }
+  let rel = known;
+  if (!rel) {
+    try { rel = await latestRelease(); } catch (e) {
+      if (!ui.querySelector('#uBody')) return;
+      body.innerHTML = `<h3>Couldn't check</h3><p>Connect to the internet and try again.</p><div class="row"><button class="btn sec" data-v="close">Close</button></div>`;
+      closeBtn();
+      return;
+    }
+  }
+  if (!ui.querySelector('#uBody')) return; // closed meanwhile
+  if (rel.code <= have) {
+    body.innerHTML = `<h3>You're up to date</h3><p>Cam Scanner <b>1.0.${have}</b> is the latest version.</p><div class="row"><button class="btn sec" data-v="close">OK</button></div>`;
+    closeBtn();
+    return;
+  }
+  body.innerHTML = `<h3>Update available</h3>
+    <p class="upd-ver">Version <b>${esc(rel.name)}</b> · you have 1.0.${have}</p>
+    <div class="opt-label">What's new</div>${notesHtml(rel.notes)}
+    <p class="upd-safe">Your scans are kept.</p>
+    <div class="progress hidden" id="uProg"><i></i></div><p class="upd-status hidden" id="uStatus"></p>
+    <div class="row" id="uBtns"><button class="btn sec" data-v="close">Later</button><button class="btn pri" data-v="go">${icon('update')} Update</button></div>`;
+  closeBtn();
+  const ctrl = new AbortController();
+  ui.closed.then(() => ctrl.abort());
+  ui.querySelector('[data-v=go]').onclick = async () => {
+    const prog = ui.querySelector('#uProg'), st = ui.querySelector('#uStatus');
+    prog.classList.remove('hidden'); st.classList.remove('hidden');
+    ui.querySelector('#uBtns').innerHTML = `<button class="btn sec" data-v="close">Cancel</button>`;
+    closeBtn();
+    st.textContent = 'Downloading…';
+    let file;
+    try {
+      file = await downloadApk(rel.code, (n, t) => {
+        if (t) prog.firstChild.style.width = Math.round(n / t * 100) + '%';
+        st.textContent = t ? `Downloading ${fmtSize(n)} of ${fmtSize(t)}` : `Downloading ${fmtSize(n)}`;
+      }, ctrl.signal);
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      // the copy on this site is not ready (or blocked): let Android download it from GitHub instead
+      st.textContent = 'Could not download inside the app. Opening the download page…';
+      ui.querySelector('#uBtns').innerHTML = `<button class="btn sec" data-v="close">Close</button><a class="btn pri link-btn" href="${DIRECT_APK}" target="_blank" rel="noopener">Download</a>`;
+      closeBtn();
+      return;
+    }
+    prog.firstChild.style.width = '100%';
+    const install = () => download(file, file.name);
+    install();
+    body.innerHTML = `<h3>Install the update</h3>
+      <ol class="upd-steps">
+        <li>Tap <b>Open</b> (or the download notification) to start the installer, then tap <b>Update</b>.</li>
+        <li>If Android says <i>“not allowed to install unknown apps”</i>: tap <b>Settings</b>, turn on <b>Allow from this source</b>, go back and tap <b>Update</b>.</li>
+      </ol>
+      <p class="upd-safe">Your scans are kept. The app reopens with the new version.</p>
+      <div class="row"><button class="btn sec" data-v="close">Close</button><button class="btn pri" data-v="again">Open installer</button></div>`;
+    closeBtn();
+    ui.querySelector('[data-v=again]').onclick = install;
+  };
+}
+function quietUpdateCheck() {
+  setTimeout(async () => {
+    const rel = await quietCheck();
+    if (!rel) return;
+    S.pendingRelease = rel;
+    $('#updNoteText').textContent = `Update available · ${rel.name}`;
+    $('#updNote').classList.remove('hidden');
+  }, 2500);
+}
+
 /* ================= start ================= */
+readLaunchVersion();
 Nav.init();
 renderHome();
 checkShared();
+quietUpdateCheck();
 
 if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;

@@ -142,5 +142,5 @@ export function infoDlg(title, html) {
   $('#sheet').querySelector('button[data-v]').onclick = () => finishSheet(true);
   return p;
 }
-export function openCustomSheet(html) { openSheet(html, true); return $("#sheet"); }
+export function openCustomSheet(html) { const closed = openSheet(html, true); const sh = $("#sheet"); sh.closed = closed; return sh; }
 export function isSheetOpen() { return !!sheetResolve; }

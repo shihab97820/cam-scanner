@@ -1,6 +1,10 @@
 # On every push to main:
-#  1) publish the web app to GitHub Pages (service worker stamped with the commit id -> phones update)
-#  2) build a signed release APK (+ AAB) with Bubblewrap (the engine PWABuilder uses) and upload it as an artifact
+#  1) build a signed release APK (+ AAB) with Bubblewrap (the engine PWABuilder uses), always with the same
+#     release key from the repo secrets, and publish it as a GitHub Release  v1.0.<run number>
+#     (direct link: https://github.com/shihab97820/cam-scanner/releases/latest/download/CamScanner.apk)
+#  2) publish the web app to GitHub Pages (service worker stamped with the commit id -> phones update),
+#     plus a copy of the newest APK in /apk/ so the app can download it itself with a progress bar
+#     (GitHub's own download links do not allow that from a web page).
 name: Deploy app and build APK
 
 on:
@@ -18,32 +22,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pages:
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build site
-        run: |
-          mkdir _site
-          cp -r index.html manifest.webmanifest sw.js css js lib icons _site/
-          touch _site/.nojekyll
-          sed -i "s/__BUILD__/${GITHUB_SHA::10}/" _site/sw.js
-          grep -n "const BUILD" _site/sw.js
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
-      - id: deploy
-        uses: actions/deploy-pages@v5
-
   apk:
-    needs: pages
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the GitHub Release
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # commit history for the "What's new" notes
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -67,7 +53,9 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           echo "$KEYSTORE_B64" | base64 -d > android.keystore
-          jq ".appVersionCode=${{ github.run_number }} | .appVersionName=\"1.0.${{ github.run_number }}\"" twa-manifest.json > t.json && mv t.json twa-manifest.json
+          # versionCode = run number (always increases); the app is told its own version through the start URL
+          N=${{ github.run_number }}
+          jq ".appVersionCode=$N | .appVersionName=\"1.0.$N\" | .startUrl=\"/cam-scanner/?apk=$N\"" twa-manifest.json > t.json && mv t.json twa-manifest.json
           yes | bubblewrap update --skipVersionUpgrade
       - name: Build signed APK
         working-directory: android
@@ -80,8 +68,60 @@ jobs:
           cp app-release-signed.apk ../dist/CamScanner-1.0.${{ github.run_number }}.apk
           cp app-release-bundle.aab ../dist/CamScanner-1.0.${{ github.run_number }}.aab || true
           cp assetlinks.json ../dist/ 2>/dev/null || true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ github.run_number }}; V=1.0.$N; TAG=v$V
+          PREV=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then RANGE="$PREV..HEAD"; else RANGE="-15"; fi
+          git log $RANGE --no-merges --pretty='- %s' > notes.md
+          [ -s notes.md ] || echo "- Small improvements" > notes.md
+          mkdir -p mirror
+          cp dist/CamScanner-$V.apk mirror/CamScanner.apk
+          jq -n --argjson code $N --arg name "$V" --rawfile notes notes.md --argjson size $(stat -c %s mirror/CamScanner.apk) \
+            '{versionCode:$code, versionName:$name, notes:$notes, size:$size}' > mirror/version.json
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" mirror/CamScanner.apk --clobber
+          else
+            gh release create "$TAG" mirror/CamScanner.apk --title "Cam Scanner $V" --notes-file notes.md --target "$GITHUB_SHA" --latest
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: CamScanner-APK-1.0.${{ github.run_number }}
           path: dist/
           retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-mirror
+          path: mirror/
+          retention-days: 3
+
+  pages:
+    needs: apk
+    if: ${{ !cancelled() }}   # the website still updates even if the APK build fails
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build site
+        run: |
+          mkdir _site
+          cp -r index.html manifest.webmanifest sw.js css js lib icons _site/
+          touch _site/.nojekyll
+          sed -i "s/__BUILD__/${GITHUB_SHA::10}/" _site/sw.js
+          grep -n "const BUILD" _site/sw.js
+      - name: Add the newest APK (for in-app updates)
+        if: ${{ needs.apk.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: apk-mirror
+          path: _site/apk
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v5
