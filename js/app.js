@@ -1120,6 +1120,7 @@ async function updateDialog(known) {
     install();
     body.innerHTML = `<h3>Install the update</h3>
       <ol class="upd-steps">
+        <li>If Chrome warns <i>“File might be harmful”</i>, tap <b>Download anyway</b> (it is your own app).</li>
         <li>Tap <b>Open</b> (or the download notification) to start the installer, then tap <b>Update</b>.</li>
         <li>If Android says <i>“not allowed to install unknown apps”</i>: tap <b>Settings</b>, turn on <b>Allow from this source</b>, go back and tap <b>Update</b>.</li>
       </ol>
