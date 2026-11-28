@@ -102,6 +102,10 @@
   <h2>Edit, save and special modes</h2>
   <div class="sheet" id="sheetB"></div>
 
+  <h2>Check for update (new)</h2>
+  <p class="lead">Home ⋮ menu → Check for update. The app also checks quietly when it opens. Shown here: installed 1.0.8, newest release 1.0.12 (test data). <span class="bn">নতুন: আপডেট চেক।</span></p>
+  <div class="sheet" id="sheetU"></div>
+
   <h2>The installed APK on Android</h2>
   <p class="lead">Signed APK from GitHub Actions, installed on an Android 14 emulator. It opens full-screen with no browser address bar, uses the phone camera, and updated itself after a code push without reinstalling. (The emulator camera shows a virtual room, not paper.) <span class="bn">APK ইন্সটল করে টেস্ট করা হয়েছে।</span></p>
   <div class="sheet" id="sheetC"></div>
@@ -157,7 +161,16 @@ Invoice No: 2025-118 Total: 4,500 Taka
     ['emu-05-back-save', 'Phone Back: one step, asks for a name'],
     ['emu-06-home-back', 'Home: press Back again to exit']
   ];
-  fill('sheetA', A, 1); fill('sheetB', B, 15); fill('sheetC', C, 28);
+  const U = [
+    ['29-menu-check-update', 'Home ⋮ menu: Check for update'],
+    ['28-update-notice', 'Quiet check on open: small notice'],
+    ['30-update-dialog', 'Update dialog: version + what\'s new'],
+    ['31-update-downloading', 'Downloading inside the app'],
+    ['32-update-install-steps', 'Install steps + unknown-apps help'],
+    ['33-update-uptodate', 'Already the latest version'],
+    ['34-update-web-version', 'Opened in a browser, not the APK']
+  ];
+  fill('sheetA', A, 1); fill('sheetB', B, 15); fill('sheetU', U, 28); fill('sheetC', C, 35);
   document.querySelectorAll('#sheetC img').forEach(i => { i.style.aspectRatio = '1080 / 2400'; });
   const open = (img) => {
     const z = document.createElement('div');
