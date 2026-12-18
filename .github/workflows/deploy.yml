@@ -94,7 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir _site
-          cp -r index.html manifest.webmanifest sw.js css js icons fonts _site/
+          cp -r index.html saved.html manifest.webmanifest sw.js css js icons fonts _site/
           touch _site/.nojekyll
           sed -i "s/__BUILD__/${GITHUB_SHA::10}/" _site/sw.js
           # copy of the newest APK for in-browser update downloads

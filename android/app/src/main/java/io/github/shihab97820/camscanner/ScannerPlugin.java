@@ -17,7 +17,17 @@ import android.util.Base64;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialException;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -72,6 +82,29 @@ public class ScannerPlugin extends Plugin {
             });
         });
         handleShare(getActivity().getIntent());
+    }
+
+    /* ---------- Google sign-in (for Saved Text sync). in: clientId (web client id). out: idToken, email ---------- */
+    @PluginMethod
+    public void googleSignIn(PluginCall call) {
+        String cid = call.getString("clientId", "");
+        if (cid == null || cid.isEmpty()) { call.reject("Google sign-in is not set up"); return; }
+        GetSignInWithGoogleOption opt = new GetSignInWithGoogleOption.Builder(cid).build();
+        GetCredentialRequest req = new GetCredentialRequest.Builder().addCredentialOption(opt).build();
+        CredentialManager cm = CredentialManager.create(getContext());
+        cm.getCredentialAsync(getActivity(), req, null, ContextCompat.getMainExecutor(getContext()),
+            new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                @Override public void onResult(GetCredentialResponse r) {
+                    Credential c = r.getCredential();
+                    if (c instanceof CustomCredential && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(c.getType())) {
+                        try {
+                            GoogleIdTokenCredential g = GoogleIdTokenCredential.createFrom(c.getData());
+                            call.resolve(new JSObject().put("idToken", g.getIdToken()).put("email", g.getId()));
+                        } catch (Exception e) { call.reject("Sign-in failed: " + e.getMessage()); }
+                    } else call.reject("Sign-in failed: unexpected answer");
+                }
+                @Override public void onError(GetCredentialException e) { call.reject("Sign-in cancelled or failed: " + e.getMessage()); }
+            });
     }
 
     /* ---------- ML Kit document scanner ---------- */

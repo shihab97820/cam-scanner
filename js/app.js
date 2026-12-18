@@ -6,8 +6,9 @@ import { CropEditor } from './crop.js';
 import { Editor, signaturePad } from './editor.js';
 import { renderFinal, hasEdits, rotateEdits, pageBlob, pageThumb } from './compose.js';
 import { readLaunchVersion, installedVersion, inApp, latestRelease, downloadApk, quietCheck, DIRECT_APK } from './update.js';
-import { isNative, Scanner, AppPlugin, b64toBlob, blobToB64, saveBlob, shareBlobs } from './native.js';
+import { isNative, Scanner, AppPlugin, b64toBlob, blobToB64, saveBlob, shareBlobs, copyText } from './native.js';
 import { openOcr, initOcrScreen, getGeminiKey, setGeminiKey } from './ocr.js';
+import { mountSaved, saveText } from './cloud.js';
 import { encodeAll, makePdf, download, safeName, shareFiles, canShareFiles } from './export.js';
 
 const FILTERS = [['original', 'Original'], ['lighten', 'Lighten'], ['enhance', 'Enhance'], ['magicpro', 'Magic Pro'], ['noshadow', 'No Shadow'], ['bw', 'B&W']];
@@ -21,7 +22,7 @@ const S = {
   doc: null,
   pages: new Map(),
   mode: ls.get('mode', 'batch'),
-  filter: 'magicpro',      // every new scan starts with Magic Pro
+  filter: 'original',      // ML Kit's own cleaned page is the result; Magic Pro is an optional filter
   cur: 0,            // page index in page view
   insertAt: null,    // where new pages go (null = end)
   camFrom: 'home',
@@ -218,14 +219,14 @@ function setTab(t, fromNav) {
   else if (t === 'home') Nav.back();
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b && b.closest('#home')) setTab(b.dataset.tab); });
-$('#homeScan').onclick = () => startScan('single');
+$('#homeScan').onclick = () => openCameraScreen(ls.get('camMode', 'single'));
 document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => quickAction(b.dataset.act));
 function quickAction(a) {
-  if (a === 'scan' || a === 'single') startScan('single');
-  else if (a === 'batch' || a === 'book' || a === 'id') startScan(a);
+  if (a === 'scan' || a === 'single') openCameraScreen('single');
+  else if (a === 'batch' || a === 'id' || a === 'text' || a === 'sign') openCameraScreen(a);
+  else if (a === 'book') startScan('book');
   else if (a === 'import') startScan('batch');
-  else if (a === 'text') startScan('single', 'text');
-  else if (a === 'sign') startScan('single', 'sign');
+  else if (a === 'saved') openSaved();
   else if (a === 'all') setTab('tools');
   else if (a === 'edit' || a === 'erase') { toast('Open a document, tap a page, then tap Edit', 3000); setTab('files'); }
 }
@@ -303,7 +304,7 @@ async function idCard(images) {
   const c = new OffscreenCanvas(W, H), x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
   for (let i = 0; i < 2; i++) {
-    const r = await procW().call('render', { blob: images[i], filter: 'magicpro' });
+    const r = await procW().call('render', { blob: images[i], filter: 'original' });
     const bmp = await createImageBitmap(r.blob);
     let w = bmp.width, h = bmp.height; const rot = h > w;
     if (rot) [w, h] = [h, w];
@@ -333,7 +334,7 @@ async function scanReveal(pages, from, mode) {
     if (cancelled) break;
     const p = pages[i];
     $('#procTitle').textContent = pages.length > 1 ? `Scanning ${i + 1} of ${pages.length}` : 'Scanning…';
-    $('#procHint').textContent = 'Making the page clean…';
+    $('#procHint').textContent = 'Cleaning the page…';
     await pageSize(p);
     fitBox(p.sw, p.sh);
     A.src = urlFor('pa:' + p.id, p.src); B.removeAttribute('src');
@@ -369,6 +370,124 @@ function afterScan(pages, from, mode, first) {
   if (S.after === 'text') { S.after = null; extractText([first]); }
   else if (S.after === 'sign') { S.after = null; openEditor(first, { panel: 'sign' }); }
 }
+
+/* ================= CAMERA SCREEN: pick a mode, then ML Kit scans ================= */
+const CAM_MODES = ['single', 'batch', 'id', 'text', 'sign'];
+const CAM_HINT = { single: 'One page', batch: 'Many pages in one document', id: 'Front and back on one A4 page', text: 'Photo → text', sign: 'Scan, then add your signature' };
+const CAM_LIMIT = { single: 1, batch: 50, id: 2, text: 1, sign: 1 };
+let camStream = null, camTorch = false, camMode = 'single', camBusy = false;
+async function camStart() {
+  if (camStream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 } }, audio: false });
+    if (Nav.top() !== 'camera') { camStop(); return; }
+    const v = $('#camVideo'); v.srcObject = camStream; v.play().catch(() => {});
+    if (camTorch) setTorch(true);
+  } catch (e) { camStream = null; }
+}
+function camStop() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  $('#camVideo').srcObject = null;
+}
+async function setTorch(on) {
+  const t = camStream && camStream.getVideoTracks()[0];
+  try { await t.applyConstraints({ advanced: [{ torch: on }] }); return true; } catch (e) { return false; }
+}
+function setCamMode(m, scroll) {
+  camMode = m; ls.set('camMode', m);
+  document.querySelectorAll('#camModes button').forEach(b => {
+    b.classList.toggle('on', b.dataset.m === m);
+    if (scroll && b.dataset.m === m) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: scroll === 'smooth' ? 'smooth' : 'auto' });
+  });
+  $('#camHint').textContent = CAM_HINT[m];
+}
+function openCameraScreen(mode) {
+  camMode = CAM_MODES.includes(mode) ? mode : 'single';
+  showScreen('camera');
+  Nav.push('camera', () => { camStop(); showScreen('home'); });
+  requestAnimationFrame(() => setCamMode(camMode, true));
+  camStart();
+}
+$('#camBack').onclick = () => Nav.back();
+$('#camFlash').onclick = async () => {
+  camTorch = !camTorch;
+  $('#camFlash').classList.toggle('on', camTorch);
+  $('#camFlash use').setAttribute('href', camTorch ? '#i-flash' : '#i-flashoff');
+  if (camStream && !(await setTorch(camTorch)) && camTorch) toast('Flash: use the flash button in the scanner', 2500);
+};
+$('#camModes').onclick = e => { const b = e.target.closest('button'); if (b) setCamMode(b.dataset.m, 'smooth'); };
+(() => {
+  const bar = $('#camModes'); let t = 0;
+  bar.addEventListener('scroll', () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      const mid = bar.getBoundingClientRect().left + bar.clientWidth / 2;
+      let best = null, d = 1e9;
+      bar.querySelectorAll('button').forEach(b => { const r = b.getBoundingClientRect(), x = Math.abs(r.left + r.width / 2 - mid); if (x < d) { d = x; best = b; } });
+      if (best && best.dataset.m !== camMode) setCamMode(best.dataset.m);
+    }, 120);
+  });
+  // swipe left/right on the picture to change mode
+  let sx = null, sy = 0;
+  const cam = $('#camera');
+  cam.addEventListener('touchstart', e => { if (e.target.closest('.cam-bottom, .cam-top')) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  cam.addEventListener('touchend', e => {
+    if (sx == null) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+    if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx)) return;
+    const i = CAM_MODES.indexOf(camMode) + (dx < 0 ? 1 : -1);
+    if (i >= 0 && i < CAM_MODES.length) setCamMode(CAM_MODES[i], 'smooth');
+  }, { passive: true });
+})();
+$('#camShot').onclick = () => camCapture(false);
+$('#camImport').onclick = () => camCapture(true);
+async function camCapture(fromGallery) {
+  if (camBusy) return;
+  camBusy = true;
+  const m = camMode;
+  let images = [];
+  try {
+    if (fromGallery || !isNative) images = await pickFiles(m === 'batch' || m === 'id');
+    else {
+      camStop();   // ML Kit needs the camera
+      try { images = (await Scanner.scan({ pageLimit: CAM_LIMIT[m], gallery: true })).pages.map(b => b64toBlob(b)); }
+      catch (e) { toast(e.message, 4000); }
+    }
+  } finally { camBusy = false; }
+  if (m === 'id') {
+    if (images.length && images.length < 2) toast('ID Card needs the front and the back', 3000);
+    if (images.length < 2) images = [];
+    images = images.slice(0, 2);
+  }
+  if (!images.length) { if (Nav.top() === 'camera') camStart(); return; }
+  camStop();
+  Nav.back(1, async () => {
+    if (m === 'text') { textFromImage(images[0]); return; }
+    newDoc(); S.insertAt = null; S.after = m === 'sign' ? 'sign' : null;
+    await addScanned(images, 'home', m === 'batch' || m === 'id' ? m : 'single');
+  });
+}
+/* Extract Text mode: straight from the photo to the text, no document is made */
+function textFromImage(blob) {
+  return openOcr({ pages: [{ blob }], getClean: async p => p.blob });
+}
+
+/* ================= SAVED TEXT (synced with the PC page) ================= */
+let savedOff = null;
+function openSaved() {
+  showScreen('saved');
+  savedOff = mountSaved($('#savedList'), { copy: t => copyText(t), toast, confirm: m => confirmDlg(m, '', 'Delete', true) });
+  Nav.push('saved', () => { if (savedOff) savedOff(); savedOff = null; showScreen('home'); });
+}
+$('#savedBack').onclick = () => Nav.back();
+$('#ocrCloud').onclick = async () => {
+  const ta = $('#ocrText');
+  const t = ta.value.slice(ta.selectionStart, ta.selectionEnd) || ta.value;
+  try {
+    const r = await saveText(t);
+    toast(r === 'cloud' ? (navigator.onLine ? 'Saved (with date and time)' : 'Saved on phone. It will sync when online.') : 'Saved on phone. Sign in at Saved Text to sync.', 2800);
+  } catch (e) { toast(e.message); }
+};
 
 /* ================= CROP (corner adjust) ================= */
 const crop = new CropEditor({ onSnap: async () => null });
@@ -423,7 +542,7 @@ function renderDoc() {
   g.innerHTML = doc.pages.map((id, i) => {
     const p = S.pages.get(id);
     const src = p ? urlFor('t:' + id, pageThumb(p)) : '';
-    return `<div class="pg" data-id="${id}"><img src="${src}" alt="" draggable="false"><span class="num">${i + 1}</span>${p && p.busy ? '<div class="wait"><div class="spin"></div></div>' : ''}</div>`;
+    return `<div class="pg" data-id="${id}"><img src="${src}" alt="" draggable="false"><span class="num">${i + 1}</span><button class="retake" data-retake>Retake</button>${p && p.busy ? '<div class="wait"><div class="spin"></div></div>' : ''}</div>`;
   }).join('');
 }
 function refreshPage(p) {
@@ -512,9 +631,26 @@ $('#docMore').onclick = async () => {
   g.addEventListener('click', e => {
     if (suppressClick) return;
     const tile = e.target.closest('.pg');
+    if (tile && e.target.closest('[data-retake]')) { retakePage(S.pages.get(tile.dataset.id)); return; }
     if (tile) openPage(S.doc.pages.indexOf(tile.dataset.id));
   });
 })();
+
+/* Retake: scan only this page again */
+async function retakePage(p) {
+  if (!p) return;
+  let imgs = [];
+  if (isNative) {
+    try { imgs = (await Scanner.scan({ pageLimit: 1, gallery: true })).pages.map(b => b64toBlob(b)); }
+    catch (e) { toast(e.message, 4000); return; }
+  } else imgs = await pickFiles(false);
+  if (!imgs.length) return;
+  Object.assign(p, { src: imgs[0], srcSize: imgs[0].size, quad: null, sw: null, sh: null, rot: 0, edits: null, assets: null, final: null, finalThumb: null, ocr: null });
+  previews.delete(p.id); dropUrls(p.id);
+  await processPage(p);
+  renderDoc();
+  toast('Page retaken');
+}
 
 /* ================= PAGE VIEW ================= */
 function openPage(i) {

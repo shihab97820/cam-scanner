@@ -67,6 +67,7 @@
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 2v20"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14 9l2 2"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 19z"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   </defs>
 </svg>
@@ -101,7 +102,7 @@
     </div>
     <div class="tab" id="tabTools">
       <header class="tbar"><h1>Tools</h1></header>
-      <main class="scroll hscroll"><section class="card"><div class="card-h">Scan</div><div class="qa-grid"><button class="qa" data-act="scan"><span class="qa-ic"><svg class="ic"><use href="#i-camplus"/></svg></span><span>Scan</span></button><button class="qa" data-act="batch"><span class="qa-ic"><svg class="ic"><use href="#i-layers"/></svg></span><span>Batch</span></button><button class="qa" data-act="book"><span class="qa-ic"><svg class="ic"><use href="#i-book"/></svg></span><span>Book</span></button><button class="qa" data-act="id"><span class="qa-ic"><svg class="ic"><use href="#i-id"/></svg></span><span>ID Card</span></button><button class="qa" data-act="single"><span class="qa-ic"><svg class="ic"><use href="#i-file"/></svg></span><span>Single</span></button></div></section><section class="card"><div class="card-h">Import</div><div class="qa-grid"><button class="qa" data-act="import"><span class="qa-ic"><svg class="ic"><use href="#i-image"/></svg></span><span>Import</span></button></div></section><section class="card"><div class="card-h">Page</div><div class="qa-grid"><button class="qa" data-act="text"><span class="qa-ic"><svg class="ic"><use href="#i-type"/></svg></span><span>Text</span></button><button class="qa" data-act="sign"><span class="qa-ic"><svg class="ic"><use href="#i-sign"/></svg></span><span>Sign</span></button><button class="qa" data-act="edit"><span class="qa-ic"><svg class="ic"><use href="#i-edit"/></svg></span><span>Edit</span></button><button class="qa" data-act="erase"><span class="qa-ic"><svg class="ic"><use href="#i-eraser"/></svg></span><span>Erase</span></button></div></section></main>
+      <main class="scroll hscroll"><section class="card"><div class="card-h">Scan</div><div class="qa-grid"><button class="qa" data-act="scan"><span class="qa-ic"><svg class="ic"><use href="#i-camplus"/></svg></span><span>Scan</span></button><button class="qa" data-act="batch"><span class="qa-ic"><svg class="ic"><use href="#i-layers"/></svg></span><span>Batch</span></button><button class="qa" data-act="book"><span class="qa-ic"><svg class="ic"><use href="#i-book"/></svg></span><span>Book</span></button><button class="qa" data-act="id"><span class="qa-ic"><svg class="ic"><use href="#i-id"/></svg></span><span>ID Card</span></button><button class="qa" data-act="single"><span class="qa-ic"><svg class="ic"><use href="#i-file"/></svg></span><span>Single</span></button></div></section><section class="card"><div class="card-h">Import</div><div class="qa-grid"><button class="qa" data-act="import"><span class="qa-ic"><svg class="ic"><use href="#i-image"/></svg></span><span>Import</span></button></div></section><section class="card"><div class="card-h">Page</div><div class="qa-grid"><button class="qa" data-act="text"><span class="qa-ic"><svg class="ic"><use href="#i-type"/></svg></span><span>Text</span></button><button class="qa" data-act="sign"><span class="qa-ic"><svg class="ic"><use href="#i-sign"/></svg></span><span>Sign</span></button><button class="qa" data-act="edit"><span class="qa-ic"><svg class="ic"><use href="#i-edit"/></svg></span><span>Edit</span></button><button class="qa" data-act="erase"><span class="qa-ic"><svg class="ic"><use href="#i-eraser"/></svg></span><span>Erase</span></button></div></section><section class="card"><div class="card-h">Text</div><div class="qa-grid"><button class="qa" data-act="saved"><span class="qa-ic"><svg class="ic"><use href="#i-cloud"/></svg></span><span>Saved Text</span></button></div></section></main>
     </div>
     <div class="tab" id="tabAccount">
       <header class="tbar"><h1>Account</h1></header>
@@ -118,6 +119,10 @@
           <p class="help" id="gemState"></p>
         </section>
         <section class="card">
+          <button class="row-btn" data-act="saved"><svg class="ic"><use href="#i-cloud"/></svg><span>Saved Text (phone + PC)</span></button>
+          <p class="help">Same list on your PC: open <b>shihab97820.github.io/cam-scanner/saved.html</b> and sign in with the same Google account.</p>
+        </section>
+        <section class="card">
           <button class="row-btn" id="accUpdate"><svg class="ic"><use href="#i-update"/></svg><span>Check for update</span></button>
         </section>
       </main>
@@ -130,6 +135,31 @@
       <button class="nb" data-tab="tools"><svg class="ic"><use href="#i-apps"/></svg><span>Tools</span></button>
       <button class="nb" data-tab="account"><svg class="ic"><use href="#i-user"/></svg><span>Account</span></button>
     </nav>
+  </section>
+
+  <!-- CAMERA (choose a mode, then Google ML Kit scans) -->
+  <section id="camera" class="screen dark">
+    <video id="camVideo" playsinline muted autoplay></video>
+    <header class="cam-top">
+      <button class="ib" id="camBack" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div class="spacer"></div>
+      <button class="ib" id="camFlash" aria-label="Flash"><svg class="ic"><use href="#i-flashoff"/></svg></button>
+    </header>
+    <div class="cam-hint" id="camHint"></div>
+    <div class="cam-bottom">
+      <div class="cam-modes" id="camModes"><button data-m="single">Single</button><button data-m="batch">Batch</button><button data-m="id">ID Card</button><button data-m="text">Extract Text</button><button data-m="sign">Sign</button></div>
+      <div class="cam-row">
+        <span class="cam-side"></span>
+        <button class="shutter" id="camShot" aria-label="Take photo"><i></i></button>
+        <button class="cam-side" id="camImport"><svg class="ic"><use href="#i-image"/></svg><span>Import</span></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SAVED TEXT -->
+  <section id="saved" class="screen">
+    <header class="bar"><button class="ib" id="savedBack" aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button><div class="title">Saved Text</div></header>
+    <main class="scroll" id="savedList"></main>
   </section>
 
   <!-- CROP -->
@@ -209,13 +239,14 @@
     <main class="ocr-main">
       <p class="ocr-status" id="ocrStatus"></p>
       <div class="progress" id="ocrProg"><i></i></div>
-      <textarea id="ocrText" class="ocr-area hidden" spellcheck="false"></textarea>
+      <textarea id="ocrText" class="ocr-area txt-font hidden" spellcheck="false"></textarea>
     </main>
     <nav class="bottom" id="ocrBar">
       <button class="tb" id="ocrCopy"><svg class="ic"><use href="#i-copy"/></svg><span>Copy</span></button>
       <button class="tb" id="ocrWord"><svg class="ic"><use href="#i-doc"/></svg><span>Word</span></button>
       <button class="tb" id="ocrShare"><svg class="ic"><use href="#i-share"/></svg><span>Share</span></button>
-      <button class="tb accent" id="ocrSave"><svg class="ic"><use href="#i-save"/></svg><span>.txt</span></button>
+      <button class="tb" id="ocrSave"><svg class="ic"><use href="#i-save"/></svg><span>.txt</span></button>
+      <button class="tb accent" id="ocrCloud"><svg class="ic"><use href="#i-cloud"/></svg><span>Save</span></button>
     </nav>
   </section>
 </div>

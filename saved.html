@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Saved Text – Cam Scanner</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <style>
+    @font-face { font-family: "NikoshBn"; src: url("fonts/Nikosh.ttf") format("truetype"); unicode-range: U+0980-09FF, U+200C-200D, U+25CC; }
+    body { margin: 0; background: #f4f4f6; font: 15px/1.5 Arial, sans-serif; color: #1c1c1e; }
+    header { background: #d32f2f; color: #fff; padding: 14px 20px; display: flex; align-items: center; gap: 12px; position: sticky; top: 0; }
+    header img { width: 34px; height: 34px; border-radius: 8px; }
+    header h1 { font-size: 19px; margin: 0; }
+    main { max-width: 900px; margin: 0 auto; padding: 16px; }
+    .txt-font { font-family: "NikoshBn", Arial, sans-serif; }
+    .sv-acc { background: #fff; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .sv-item { background: #fff; border-radius: 12px; padding: 12px 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .sv-meta { color: #777; font-size: 13px; margin-bottom: 6px; }
+    .sv-wait { color: #d32f2f; }
+    .sv-text { white-space: pre-wrap; font-size: 18px; max-height: 320px; overflow: auto; }
+    .sv-acts { display: flex; gap: 10px; margin-top: 10px; }
+    .sv-btn { border: 1px solid #ccc; background: #fff; border-radius: 8px; padding: 7px 18px; font-size: 14px; cursor: pointer; }
+    .sv-btn.pri { background: #d32f2f; border-color: #d32f2f; color: #fff; }
+    .sv-link { border: 0; background: none; color: #d32f2f; cursor: pointer; font-size: 14px; margin-left: auto; }
+    .sv-empty { text-align: center; color: #777; padding: 40px; }
+    #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #333; color: #fff; padding: 8px 18px; border-radius: 20px; display: none; }
+  </style>
+</head>
+<body>
+  <header><img src="icons/icon-192.png" alt=""><h1>Saved Text</h1></header>
+  <main id="list"></main>
+  <div id="toast"></div>
+  <script type="module">
+    import { mountSaved } from './js/cloud.js';
+    const t = document.getElementById('toast');
+    let timer = 0;
+    const toast = m => { t.textContent = m; t.style.display = 'block'; clearTimeout(timer); timer = setTimeout(() => { t.style.display = 'none'; }, 1800); };
+    mountSaved(document.getElementById('list'), {
+      copy: s => navigator.clipboard.writeText(s),
+      toast,
+      confirm: m => Promise.resolve(window.confirm(m))
+    });
+  </script>
+</body>
+</html>

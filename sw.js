@@ -14,6 +14,7 @@ const CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css',
   'js/app.js', 'js/ui.js', 'js/db.js', 'js/imgworker.js', 'js/crop.js',
+  'js/cloud.js', 'js/firebase-config.js', 'saved.html',
   'js/filter-worker.js', 'js/editor.js', 'js/compose.js', 'js/export.js', 'js/update.js', 'js/native.js', 'js/ocr.js', 'fonts/Nikosh.ttf',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
 ];
@@ -84,6 +85,7 @@ async function receiveShare(req) {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
+  if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) { e.respondWith(cacheFirst(req)); return; } // Firebase (Saved Text), works offline after first use
   if (url.origin !== self.location.origin) return;
   if (req.method === 'POST' && url.pathname.endsWith('/share-target')) { e.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
