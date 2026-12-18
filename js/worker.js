@@ -102,9 +102,8 @@ const H = {
       src = r;
       blob = await matToBlob(r, 0.95);
     }
-    const d = SC.detect(cv, src, { work: 640 });
-    const quad = d ? SC.refine(cv, src, d.quad) : null;
-    return { quad, conf: d ? d.conf : 0, w: src.cols, h: src.rows, blob };
+    const d = SC.detectBest(cv, src);
+    return { quad: d.quad, conf: d.conf, source: d.source, w: src.cols, h: src.rows, blob };
   },
   async render(m) {
     const src = await getSrc(m.key, m.blob);
@@ -113,14 +112,18 @@ const H = {
     const wk = m.key + '|' + JSON.stringify(quad.map(p => [Math.round(p.x), Math.round(p.y)])) + '|' + maxSide;
     if (warpCache.key !== wk) {
       if (warpCache.mat) warpCache.mat.delete();
-      warpCache = { key: wk, mat: SC.warp(cv, src, quad, maxSide) };
+      const w = SC.warp(cv, src, quad, maxSide);
+      const dw = m.dewarp === false ? w : SC.dewarp(cv, w);
+      if (dw !== w) w.delete();
+      warpCache = { key: wk, mat: dw };
     }
-    const enh = SC.enhance(cv, warpCache.mat, m.filter || 'magic');
+    const enh = SC.enhance(cv, warpCache.mat, m.filter || 'magicpro');
     const rot = SC.rotate(cv, enh, m.rot || 0);
     enh.delete();
     const blob = await matToBlob(rot, m.quality || 0.9);
     const thumb = await matToBlob(rot, 0.8, 360);
     const out = { blob, thumb, w: rot.cols, h: rot.rows };
+    if (m.original) { const o = SC.rotate(cv, warpCache.mat, m.rot || 0); out.orig = await matToBlob(o, 0.88); o.delete(); }
     rot.delete();
     return out;
   },

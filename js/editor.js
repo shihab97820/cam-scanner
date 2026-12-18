@@ -44,6 +44,7 @@ export class Editor {
     this.updateTools();
     await this.loadBase();
     if (opts.addImage) await this.addImageBlob(opts.addImage, 0.6);
+    if (opts.panel) this.toolClick(opts.panel);
   }
   async loadBase() {
     if (this.page.busy && this.host.waitPage) await this.host.waitPage(this.page);
@@ -136,7 +137,7 @@ export class Editor {
     const it = this.sel, b = this.itemBox(it, W, H), d = this.dpr;
     c.save();
     c.translate(it.x * W, it.y * H); c.rotate((it.angle || 0) * Math.PI / 180);
-    c.setLineDash([6 * d, 4 * d]); c.lineWidth = 1.5 * d; c.strokeStyle = '#3ddc84';
+    c.setLineDash([6 * d, 4 * d]); c.lineWidth = 1.5 * d; c.strokeStyle = '#ff5a52';
     c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
     c.setLineDash([]);
     // delete (top-left) and resize (bottom-right) handles
@@ -144,7 +145,7 @@ export class Editor {
     c.strokeStyle = '#fff'; c.lineWidth = 2 * d; c.beginPath();
     c.moveTo(-b.w / 2 - 4 * d, -b.h / 2 - 4 * d); c.lineTo(-b.w / 2 + 4 * d, -b.h / 2 + 4 * d);
     c.moveTo(-b.w / 2 + 4 * d, -b.h / 2 - 4 * d); c.lineTo(-b.w / 2 - 4 * d, -b.h / 2 + 4 * d); c.stroke();
-    c.fillStyle = '#3ddc84'; c.beginPath(); c.arc(b.w / 2, b.h / 2, 11 * d, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ff5a52'; c.beginPath(); c.arc(b.w / 2, b.h / 2, 11 * d, 0, Math.PI * 2); c.fill();
     c.strokeStyle = '#fff'; c.beginPath(); c.moveTo(b.w / 2 - 4 * d, b.h / 2 + 4 * d); c.lineTo(b.w / 2 + 4 * d, b.h / 2 - 4 * d); c.stroke();
     c.restore();
   }

@@ -4,3 +4,4 @@
 *.gz binary
 *.traineddata binary
 *.wasm binary
+*.bat text eol=crlf

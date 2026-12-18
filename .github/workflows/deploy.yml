@@ -1,16 +1,19 @@
-# On every push to main:
-#  1) build a signed release APK (+ AAB) with Bubblewrap (the engine PWABuilder uses), always with the same
-#     release key from the repo secrets, and publish it as a GitHub Release  v1.0.<run number>
-#     (direct link: https://github.com/shihab97820/cam-scanner/releases/latest/download/CamScanner.apk)
-#  2) publish the web app to GitHub Pages (service worker stamped with the commit id -> phones update),
-#     plus a copy of the newest APK in /apk/ so the app can download it itself with a progress bar
-#     (GitHub's own download links do not allow that from a web page).
+# Push to main  -> publish the web app (UI) to GitHub Pages. The Android app loads it from there,
+#                  so UI updates reach the phone when the app is reopened.
+# Run manually (Actions -> "Deploy app and build APK" -> Run workflow) -> also build the signed Android
+#                  app (Capacitor + native OpenCV) and publish it as a GitHub Release with a direct .apk link:
+#                  https://github.com/shihab97820/cam-scanner/releases/latest/download/CamScanner.apk
 name: Deploy app and build APK
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 'Build and release the APK'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -19,10 +22,11 @@ permissions:
 
 concurrency:
   group: deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   apk:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_apk }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the GitHub Release
@@ -37,37 +41,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Install Bubblewrap
-        run: npm install -g @bubblewrap/cli@1.27.0
-      - name: Configure Bubblewrap
+      - name: Prepare Android project
         run: |
-          mkdir -p ~/.bubblewrap
-          # Bubblewrap expects <sdk>/tools/bin/sdkmanager (old layout); point it at the new cmdline-tools
-          [ -e "$ANDROID_HOME/tools/bin/sdkmanager" ] || { sudo rm -rf "$ANDROID_HOME/tools"; sudo ln -s "$ANDROID_HOME/cmdline-tools/latest" "$ANDROID_HOME/tools"; }
-          ls "$ANDROID_HOME/tools/bin" | head -5
-          echo "{\"jdkPath\":\"$JAVA_HOME\",\"androidSdkPath\":\"$ANDROID_HOME\"}" > ~/.bubblewrap/config.json
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - name: Generate Android project
-        working-directory: android
+          npm ci || npm install
+          npx cap sync android
+      - name: Build signed APK (same release key as before)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          CS_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > android.keystore
-          # versionCode = run number (always increases); the app is told its own version through the start URL
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          export CS_KEYSTORE="$RUNNER_TEMP/release.keystore"
           N=${{ github.run_number }}
-          jq ".appVersionCode=$N | .appVersionName=\"1.0.$N\" | .startUrl=\"/cam-scanner/?apk=$N\"" twa-manifest.json > t.json && mv t.json twa-manifest.json
-          yes | bubblewrap update --skipVersionUpgrade
-      - name: Build signed APK
-        working-directory: android
-        env:
-          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          yes | bubblewrap build --skipPwaValidation
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease -PversionCode=$N -PversionName=1.0.$N --no-daemon
           mkdir -p ../dist
-          cp app-release-signed.apk ../dist/CamScanner-1.0.${{ github.run_number }}.apk
-          cp app-release-bundle.aab ../dist/CamScanner-1.0.${{ github.run_number }}.aab || true
-          cp assetlinks.json ../dist/ 2>/dev/null || true
+          cp app/build/outputs/apk/release/app-release.apk ../dist/CamScanner-1.0.$N.apk
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,29 +68,21 @@ jobs:
           if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then RANGE="$PREV..HEAD"; else RANGE="-15"; fi
           git log $RANGE --no-merges --pretty='- %s' > notes.md
           [ -s notes.md ] || echo "- Small improvements" > notes.md
-          mkdir -p mirror
-          cp dist/CamScanner-$V.apk mirror/CamScanner.apk
-          jq -n --argjson code $N --arg name "$V" --rawfile notes notes.md --argjson size $(stat -c %s mirror/CamScanner.apk) \
-            '{versionCode:$code, versionName:$name, notes:$notes, size:$size}' > mirror/version.json
+          cp dist/CamScanner-$V.apk dist/CamScanner.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" mirror/CamScanner.apk --clobber
+            gh release upload "$TAG" dist/CamScanner.apk --clobber
           else
-            gh release create "$TAG" mirror/CamScanner.apk --title "Cam Scanner $V" --notes-file notes.md --target "$GITHUB_SHA" --latest
+            gh release create "$TAG" dist/CamScanner.apk --title "Cam Scanner $V" --notes-file notes.md --target "$GITHUB_SHA" --latest
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: CamScanner-APK-1.0.${{ github.run_number }}
           path: dist/
           retention-days: 90
-      - uses: actions/upload-artifact@v4
-        with:
-          name: apk-mirror
-          path: mirror/
-          retention-days: 3
 
   pages:
     needs: apk
-    if: ${{ !cancelled() }}   # the website still updates even if the APK build fails
+    if: ${{ !cancelled() }}   # runs on every push, and after an APK build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -107,18 +90,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build site
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir _site
-          cp -r index.html manifest.webmanifest sw.js css js lib icons _site/
+          cp -r index.html manifest.webmanifest sw.js css js lib icons fonts _site/
           touch _site/.nojekyll
           sed -i "s/__BUILD__/${GITHUB_SHA::10}/" _site/sw.js
-          grep -n "const BUILD" _site/sw.js
-      - name: Add the newest APK (for in-app updates)
-        if: ${{ needs.apk.result == 'success' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: apk-mirror
-          path: _site/apk
+          # copy of the newest APK for in-browser update downloads
+          mkdir -p _site/apk
+          if gh release download -R "$GITHUB_REPOSITORY" -p CamScanner.apk -D _site/apk 2>/dev/null; then
+            gh release view -R "$GITHUB_REPOSITORY" --json tagName,body > rel.json
+            jq --argjson size $(stat -c %s _site/apk/CamScanner.apk) \
+              '{versionCode: (.tagName | capture("(?<n>[0-9]+)$").n | tonumber), versionName: (.tagName | ltrimstr("v")), notes: .body, size: $size}' rel.json > _site/apk/version.json
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5
         with:

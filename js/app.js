@@ -7,29 +7,35 @@ import { CropEditor } from './crop.js';
 import { Editor, signaturePad } from './editor.js';
 import { renderFinal, hasEdits, rotateEdits, pageBlob, pageThumb } from './compose.js';
 import { readLaunchVersion, installedVersion, inApp, latestRelease, downloadApk, quietCheck, DIRECT_APK } from './update.js';
+import { isNative, Scanner, AppPlugin, b64toBlob, blobToB64, saveBlob, shareBlobs } from './native.js';
+import { openOcr, initOcrScreen, getGeminiKey, setGeminiKey } from './ocr.js';
 import { encodeAll, makePdf, download, safeName, shareFiles, canShareFiles, ocrPages } from './export.js';
 
-const FILTERS = [['original', 'Original'], ['magic', 'Magic'], ['gray', 'Gray'], ['bw', 'B&W']];
+const FILTERS = [['original', 'Original'], ['lighten', 'Lighten'], ['enhance', 'Enhance'], ['magicpro', 'Magic Pro'], ['noshadow', 'No Shadow'], ['bw', 'B&W']];
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
 };
+const fixFilter = f => ({ magic: 'magicpro', gray: 'enhance' }[f] || f || 'magicpro');
 
 const S = {
   doc: null,
   pages: new Map(),
   mode: ls.get('mode', 'batch'),
-  auto: ls.get('auto', '1') === '1',
-  filter: ls.get('filter', 'magic'),
+  filter: fixFilter(ls.get('filter', 'magicpro')),
   cur: 0,            // page index in page view
   insertAt: null,    // where new pages go (null = end)
-  camFrom: 'home'
+  camFrom: 'home',
+  after: null,       // what to do after a scan: 'text' | 'sign'
+  tab: 'home',
+  view: ls.get('view', 'list'),
+  fview: ls.get('fview', 'grid'),
+  ffilter: 'all'
 };
 
-/* ---------- workers ---------- */
-let proc = null, live = null;
+/* ---------- worker (browser engine) ---------- */
+let proc = null;
 const procW = () => proc || (proc = new ImgWorker('proc'));
-const liveW = () => live || (live = new ImgWorker('live'));
 
 /* ---------- object URLs ---------- */
 const urls = new Map();
@@ -52,17 +58,64 @@ function savePage(p) {
   const { busy, _job, ...rec } = p;
   return DB.putPage(rec).catch(e => toast('Storage error: ' + e.message));
 }
+
+/* ---------- scan engine: native OpenCV on Android, OpenCV.js worker in a browser ---------- */
+const qToArr = q => q.flatMap(p => [p.x, p.y]);
+const arrToQ = a => [0, 1, 2, 3].map(i => ({ x: a[i * 2], y: a[i * 2 + 1] }));
+async function nativePath(page) {
+  if (page.npath) return page.npath;
+  const r = await Scanner.writeTemp({ data: await blobToB64(page.src), ext: 'jpg' });
+  page.npath = r.path;
+  return r.path;
+}
+async function nativeCall(page, fn, args) {
+  try { return await Scanner[fn](Object.assign({ path: await nativePath(page) }, args)); } catch (e) {
+    // the cached photo file may have been cleaned up by Android: write it again once
+    page.npath = null;
+    return Scanner[fn](Object.assign({ path: await nativePath(page) }, args));
+  }
+}
+async function makeThumb(blob) {
+  const bmp = await createImageBitmap(blob);
+  const w = 360, h = Math.round(bmp.height * w / bmp.width);
+  const c = new OffscreenCanvas(w, h);
+  c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  bmp.close();
+  return c.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+}
 async function analyzePage(page) {
-  const r = await procW().call('analyze', { key: page.id, blob: page.src, portrait: page.portrait });
-  if (r.blob) page.src = r.blob;
-  page.sw = r.w; page.sh = r.h;
-  page.autoQuad = r.quad;
-  if (!page.quad) page.quad = r.quad;
+  if (isNative) {
+    const r = await nativeCall(page, 'detect', {});
+    page.sw = r.width; page.sh = r.height; page.autoQuad = arrToQ(r.quad); page.conf = r.conf; page.source = r.source;
+  } else {
+    const r = await procW().call('analyze', { key: page.id, blob: page.src, portrait: page.portrait });
+    if (r.blob) page.src = r.blob;
+    page.sw = r.w; page.sh = r.h; page.autoQuad = r.quad; page.conf = r.conf; page.source = r.source;
+  }
+  if (!page.quad) page.quad = page.autoQuad;
 }
 async function renderPage(page) {
-  const r = await procW().call('render', { key: page.id, blob: page.src, quad: page.quad, filter: page.filter, rot: page.rot });
-  page.out = r.blob; page.thumb = r.thumb; page.w = r.w; page.h = r.h;
+  if (isNative) {
+    const r = await nativeCall(page, 'process', { quad: page.quad ? qToArr(page.quad) : null, filter: page.filter, rotate: page.rot || 0, original: true, dewarp: page.flat !== false });
+    if (!page.quad) { page.quad = arrToQ(r.quad); page.autoQuad = page.quad; page.conf = r.conf; page.source = r.source; page.sw = r.width; page.sh = r.height; }
+    const pg = r.pages[0];
+    page.out = b64toBlob(pg.image); page.orig = b64toBlob(pg.original); page.w = pg.width; page.h = pg.height;
+    page.thumb = await makeThumb(page.out);
+  } else {
+    const r = await procW().call('render', { key: page.id, blob: page.src, quad: page.quad, filter: page.filter, rot: page.rot, original: true, dewarp: page.flat !== false });
+    page.out = r.blob; page.thumb = r.thumb; page.orig = r.orig; page.w = r.w; page.h = r.h;
+  }
   await updateFinal(page);
+}
+/* Magic Pro image of a page (for text reading) */
+async function cleanImage(page) {
+  if (page.filter === 'magicpro' && page.out) return page.out;
+  if (isNative) {
+    const r = await nativeCall(page, 'process', { quad: page.quad ? qToArr(page.quad) : null, filter: 'magicpro', rotate: page.rot || 0, maxSide: 2600 });
+    return b64toBlob(r.pages[0].image);
+  }
+  const r = await enqueue(() => procW().call('render', { key: page.id, blob: page.src, quad: page.quad, filter: 'magicpro', rot: page.rot, maxSide: 2600 }));
+  return r.blob;
 }
 async function updateFinal(page) {
   if (hasEdits(page.edits) && page.out) {
@@ -75,7 +128,7 @@ function processPage(page, analyze) {
   page.busy = true; refreshPage(page);
   return page._job = enqueue(async () => {
     try {
-      if (analyze || page.sw == null) await analyzePage(page);
+      if (analyze || (!isNative && page.sw == null)) await analyzePage(page);
       await renderPage(page);
     } catch (e) {
       console.error(e);
@@ -97,7 +150,7 @@ async function loadDoc(id) {
   const d = await DB.getDoc(id);
   if (!d) throw new Error('Document not found');
   S.doc = d; S.pages.clear();
-  for (const pid of d.pages) { const p = await DB.getPage(pid); if (p) S.pages.set(pid, p); }
+  for (const pid of d.pages) { const p = await DB.getPage(pid); if (p) { p.filter = fixFilter(p.filter); S.pages.set(pid, p); } }
   d.pages = d.pages.filter(pid => S.pages.has(pid));
 }
 async function addPage(blob, extra = {}) {
@@ -114,33 +167,62 @@ function docSize(doc, pages) {
   let n = 0; doc.pages.forEach(id => { const p = pages.get(id); if (p) n += pageBlob(p).size; }); return n;
 }
 
-/* ================= HOME ================= */
-async function renderHome() {
-  const list = $('#docList');
-  const q = ($('#homeSearchInput').value || '').trim().toLowerCase();
-  let docs = [];
-  try { docs = await DB.allDocs(); } catch (e) { list.innerHTML = `<div class="empty">Storage is not available.<br>${esc(e.message)}</div>`; return; }
-  docs = docs.filter(d => d.pages.length);
-  const shown = docs.filter(d => !q || (d.name || 'Untitled').toLowerCase().includes(q));
-  if (!shown.length) {
-    list.innerHTML = q ? `<div class="empty">No match</div>` :
-      `<div class="empty">${icon('scan')}<p>No scans yet.<br>Tap the camera button to scan a document.</p></div>`;
-    return;
-  }
-  list.innerHTML = shown.map(d => `<div class="doc-item" data-id="${d.id}">
+/* ================= HOME, FILES, TOOLS, ACCOUNT ================= */
+const isToday = t => new Date(t).toDateString() === new Date().toDateString();
+async function allDocs() {
+  try { return (await DB.allDocs()).filter(d => d.pages.length); } catch (e) { return []; }
+}
+function docsHtml(docs, view) {
+  if (!docs.length) return '';
+  const item = d => `<div class="doc-item" data-id="${d.id}">
       <img alt="" data-thumb="${d.pages[0]}">
       <div class="meta"><div class="name">${esc(d.name || 'Untitled')}</div>
       <div class="sub">${d.pages.length} page${d.pages.length > 1 ? 's' : ''} · ${fmtDate(d.updated)}</div></div>
-      <button class="ib" data-more="${d.id}" aria-label="Menu">${icon('more')}</button></div>`).join('');
-  for (const img of list.querySelectorAll('img[data-thumb]')) {
+      <button class="ib star${d.starred ? ' on' : ''}" data-star="${d.id}" aria-label="Star">${icon('star')}</button>
+      <button class="ib" data-more="${d.id}" aria-label="Menu">${icon('more')}</button></div>`;
+  return `<div class="${view === 'grid' ? 'docs-grid' : 'docs-list'}">${docs.map(item).join('')}</div>`;
+}
+function fillThumbs(root) {
+  for (const img of root.querySelectorAll('img[data-thumb]')) {
     DB.getPage(img.dataset.thumb).then(p => { if (p && pageThumb(p)) img.src = urlFor('home:' + p.id, pageThumb(p)); });
   }
 }
-$('#docList').addEventListener('click', async (e) => {
+async function renderHome() {
+  const docs = await allDocs();
+  const today = docs.filter(d => isToday(d.created || d.updated)).length;
+  $('#homeStats').textContent = `${docs.length} document${docs.length === 1 ? '' : 's'} · ${today} today`;
+  const q = ($('#homeSearchInput').value || '').trim().toLowerCase();
+  const shown = docs.filter(d => !q || (d.name || 'Untitled').toLowerCase().includes(q) || (d.ocr || '').toLowerCase().includes(q)).slice(0, q ? 100 : 20);
+  const list = $('#docList');
+  list.innerHTML = shown.length ? docsHtml(shown, S.view) : (q ? `<div class="empty">No match</div>` :
+    `<div class="empty">${icon('scan')}<p>No scans yet.<br>Tap the red camera button to scan a document.</p></div>`);
+  $('#recView').querySelector('use').setAttribute('href', S.view === 'grid' ? '#i-list' : '#i-apps');
+  fillThumbs(list);
+  if (S.tab === 'files') renderFiles(docs);
+}
+async function renderFiles(docs) {
+  docs = docs || await allDocs();
+  if (S.ffilter === 'star') docs = docs.filter(d => d.starred);
+  else if (S.ffilter === 'today') docs = docs.filter(d => isToday(d.updated));
+  const el = $('#filesList');
+  el.innerHTML = docs.length ? docsHtml(docs, S.fview) : `<div class="empty">Nothing here yet.</div>`;
+  $('#filesView').querySelector('use').setAttribute('href', S.fview === 'grid' ? '#i-list' : '#i-apps');
+  document.querySelectorAll('#filesFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === S.ffilter));
+  fillThumbs(el);
+}
+async function onDocListClick(e) {
+  const star = e.target.closest('[data-star]');
+  if (star) {
+    const doc = await DB.getDoc(star.dataset.star);
+    doc.starred = !doc.starred;
+    const up = doc.updated; await DB.putDoc(doc); doc.updated = up; await DB.putDoc(Object.assign(doc, { updated: up }));
+    renderHome();
+    return;
+  }
   const more = e.target.closest('[data-more]');
   if (more) {
     const doc = await DB.getDoc(more.dataset.more);
-    const v = await menuDlg([{ icon: 'edit', label: 'Rename', value: 'rename' }, { icon: 'trash', label: 'Delete', value: 'delete' }]);
+    const v = await menuDlg([{ icon: 'type', label: 'Extract Text', value: 'text' }, { icon: 'edit', label: 'Rename', value: 'rename' }, { icon: 'trash', label: 'Delete', value: 'delete' }]);
     if (v === 'rename') {
       const r = await promptDlg('Rename', doc.name || '', 'File name');
       if (r && r.value) { doc.name = r.value; await DB.putDoc(doc); renderHome(); }
@@ -148,6 +230,8 @@ $('#docList').addEventListener('click', async (e) => {
       if (await confirmDlg('Delete document?', `"${doc.name || 'Untitled'}" with ${doc.pages.length} page(s) will be deleted. This cannot be undone.`, 'Delete', true)) {
         await DB.deleteDoc(doc); toast('Deleted'); renderHome();
       }
+    } else if (v === 'text') {
+      await loadDoc(doc.id); extractText(docPages());
     }
     return;
   }
@@ -155,44 +239,213 @@ $('#docList').addEventListener('click', async (e) => {
   if (item) {
     try { await loadDoc(item.dataset.id); openDocScreen(); } catch (err) { toast(err.message); }
   }
-});
-$('#homeSearchBtn').onclick = () => {
-  const bar = $('#homeSearch');
-  if (bar.classList.contains('hidden')) {
-    bar.classList.remove('hidden'); $('#homeSearchInput').focus();
-    Nav.push('search', () => { bar.classList.add('hidden'); $('#homeSearchInput').value = ''; renderHome(); });
-  } else Nav.back();
-};
+}
+$('#docList').addEventListener('click', onDocListClick);
+$('#filesList').addEventListener('click', onDocListClick);
 $('#homeSearchInput').addEventListener('input', renderHome);
-$('#homeScan').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', S.mode === 'single' ? 'batch' : S.mode); };
-$('#homeSingle').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', 'single'); };
-$('#homeId').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', 'id'); };
-$('#homeBook').onclick = () => { newDoc(); S.insertAt = null; openCamera('home', 'book'); };
-$('#homeImport').onclick = () => { newDoc(); S.insertAt = null; pickImages('home'); };
+$('#recView').onclick = () => { S.view = S.view === 'grid' ? 'list' : 'grid'; ls.set('view', S.view); renderHome(); };
+$('#filesView').onclick = () => { S.fview = S.fview === 'grid' ? 'list' : 'grid'; ls.set('fview', S.fview); renderFiles(); };
+$('#filesFilter').onclick = e => { const b = e.target.closest('button'); if (b) { S.ffilter = b.dataset.f; renderFiles(); } };
 
-/* ================= CAMERA ================= */
-const video = $('#camVideo'), overlay = $('#camOverlay');
-const cam = new Camera(video);
-const octx = overlay.getContext('2d');
-const frameCanvas = document.createElement('canvas');
-const fctx = frameCanvas.getContext('2d', { willReadFrequently: true });
-const C = { on: false, busy: false, shown: null, target: null, miss: 0, hist: [], steadyStart: 0, armed: true, lastCapQuad: null, capturing: false, loopTimer: 0, raf: 0 };
+/* tabs: Back from Files / Tools / Account returns to Home */
+function setTab(t, fromNav) {
+  if (t === S.tab) return;
+  const was = S.tab;
+  S.tab = t;
+  document.querySelectorAll('#home .tab').forEach(el => el.classList.toggle('active', el.id === 'tab' + t[0].toUpperCase() + t.slice(1)));
+  document.querySelectorAll('#bnav .nb').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (t === 'files') renderFiles();
+  if (t === 'account') renderAccount();
+  if (fromNav) return;
+  if (was === 'home' && t !== 'home') Nav.push('tab', () => setTab('home', true));
+  else if (t === 'home') Nav.back();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b && b.closest('#home')) setTab(b.dataset.tab); });
+$('#homeScan').onclick = () => startScan('single');
+document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => quickAction(b.dataset.act));
+function quickAction(a) {
+  if (a === 'scan' || a === 'single') startScan('single');
+  else if (a === 'batch' || a === 'book' || a === 'id') startScan(a);
+  else if (a === 'import') { newDoc(); S.insertAt = null; S.after = null; pickImages('home'); }
+  else if (a === 'text') startScan('single', 'text');
+  else if (a === 'sign') startScan('single', 'sign');
+  else if (a === 'all') setTab('tools');
+  else if (a === 'edit' || a === 'erase') { toast('Open a document, tap a page, then tap Edit', 3000); setTab('files'); }
+}
 
+/* account */
+function renderAccount() {
+  const t = ls.get('theme', 'auto');
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $('#gemKey').value = getGeminiKey();
+  $('#gemState').textContent = getGeminiKey() ? 'Key saved. Text is read online when internet is available.' : 'No key: text is read offline.';
+  if (isNative) Scanner.appInfo().then(i => { $('#accVersion').textContent = 'Version ' + i.versionName; }).catch(() => {});
+}
+$('#themeSeg').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  ls.set('theme', b.dataset.t);
+  if (b.dataset.t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = b.dataset.t;
+  renderAccount();
+};
+$('#gemSave').onclick = () => {
+  const k = $('#gemKey').value.trim();
+  if (k && !/^[A-Za-z0-9_\-]{20,}$/.test(k)) { toast('That does not look like a Gemini key'); return; }
+  setGeminiKey(k); renderAccount(); toast(k ? 'Key saved on this phone' : 'Key removed');
+};
+$('#accUpdate').onclick = () => checkUpdate(true);
+
+/* ================= SCAN: camera -> scan line -> clean page ================= */
+const MODE_HINT = { single: 'Tap the button to scan', batch: 'Batch: scan each page, then tap Done', book: 'Book: scan the open book', id: 'Scan the FRONT of the card' };
+function startScan(mode, after) { newDoc(); S.insertAt = null; S.after = after || null; openCamera('home', mode); }
+
+async function askCamera() {
+  if (ls.get('camAsked', '') === '1') return true;
+  const ok = await confirmDlg('Camera access', 'Cam Scanner uses the camera only to scan your documents. Photos never leave your phone.', 'Continue');
+  if (ok) ls.set('camAsked', '1');
+  return ok;
+}
 async function openCamera(from, mode) {
   S.camFrom = from;
   if (mode) setMode(mode);
+  if (isNative) return nativeScan(from, S.mode);
   showScreen('camera');
   Nav.push('camera', closeCamera);
   updateCamThumb();
-  updateAutoBtn();
-  if (ls.get('camAsked', '') !== '1') {
-    const ok = await confirmDlg('Camera access', 'Cam Scanner uses the camera only to scan your documents. Photos never leave your phone.', 'Continue');
-    if (!ok) { Nav.back(); return; }
-    ls.set('camAsked', '1');
-  }
+  if (!await askCamera()) { Nav.back(); return; }
   if (Nav.top() !== 'camera') return;
   await startCamera();
 }
+async function nativeScan(from, mode) {
+  if (!await askCamera()) return;
+  try {
+    if (mode === 'id') {
+      const a = await Scanner.capture({ hint: 'Scan the FRONT of the card' });
+      if (!a.paths.length) return;
+      const b = await Scanner.capture({ hint: 'Now scan the BACK of the card' });
+      if (!b.paths.length) return;
+      return idCardNative(a.paths[0], b.paths[0], from);
+    }
+    const r = await Scanner.capture({ multi: mode === 'batch' || mode === 'book', hint: MODE_HINT[mode] });
+    if (!r.paths.length) { if (r.error === 'permission') toast('Camera permission is needed to scan', 3000); return; }
+    const pages = [];
+    for (const path of r.paths) {
+      if (mode === 'book') pages.push(...await bookPagesNative(path));
+      else {
+        const blob = b64toBlob((await Scanner.readFile({ path })).data);
+        pages.push(await addPage(blob, { npath: path, filter: S.filter }));
+      }
+    }
+    await scanReveal(pages, from, mode);
+  } catch (e) { toast('Scan failed: ' + e.message, 3500); }
+}
+async function bookPagesNative(path) {
+  const r = await Scanner.process({ path, filter: 'original', book: true });
+  const out = [];
+  for (const pg of r.pages) {
+    const blob = b64toBlob(pg.image);
+    const p = await addPage(blob, { filter: S.filter, sw: pg.width, sh: pg.height });
+    p.quad = [{ x: 0, y: 0 }, { x: pg.width - 1, y: 0 }, { x: pg.width - 1, y: pg.height - 1 }, { x: 0, y: pg.height - 1 }];
+    p.autoQuad = p.quad; p.conf = 1; p.source = 'book';
+    out.push(p);
+  }
+  return out;
+}
+/* ID card front + back on one A4 page at real card size (85.6 x 54 mm, 300 dpi) */
+async function idCardNative(pathA, pathB, from) {
+  const W = 2480, H = 3508, CW = 1011, CH = 638;
+  const c = new OffscreenCanvas(W, H), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  let i = 0;
+  for (const path of [pathA, pathB]) {
+    const r = await Scanner.process({ path, filter: S.filter === 'original' ? 'magicpro' : S.filter });
+    let bmp = await createImageBitmap(b64toBlob(r.pages[0].image));
+    let w = bmp.width, h = bmp.height, rot = h > w;
+    if (rot) [w, h] = [h, w];
+    const s = Math.min(CW / w, CH / h), dw = w * s, dh = h * s, dx = (W - dw) / 2, dy = [H * 0.2, H * 0.56][i++];
+    x.save(); x.translate(dx + dw / 2, dy + dh / 2); if (rot) x.rotate(-Math.PI / 2);
+    x.drawImage(bmp, -(rot ? dh : dw) / 2, -(rot ? dw : dh) / 2, rot ? dh : dw, rot ? dw : dh); x.restore();
+    bmp.close();
+  }
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
+  const p = await addPage(blob, { filter: 'original', sw: W, sh: H });
+  p.quad = [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }]; p.conf = 1; p.flat = false;
+  await scanReveal([p], from, 'id');
+}
+
+/* Processing screen: the photo with a moving scan line, then the clean page appears behind the line. */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function fitBox(w, h) {
+  const st = $('#procStage').getBoundingClientRect();
+  const s = Math.min((st.width - 32) / w, (st.height - 32) / h);
+  Object.assign($('#procBox').style, { width: Math.round(w * s) + 'px', height: Math.round(h * s) + 'px' });
+}
+async function imgSize(blob) { const b = await createImageBitmap(blob); const r = [b.width, b.height]; b.close(); return r; }
+async function scanReveal(pages, from, mode) {
+  const prev = document.querySelector('.screen.active').id;
+  let cancelled = false;
+  showScreen('process');
+  Nav.push('process', () => { cancelled = true; showScreen(prev); });
+  const A = $('#procA'), B = $('#procB'), line = $('#procLine');
+  for (let i = 0; i < pages.length; i++) {
+    if (cancelled) break;
+    const p = pages[i];
+    $('#procTitle').textContent = pages.length > 1 ? `Scanning ${i + 1} of ${pages.length}` : 'Scanning…';
+    $('#procHint').textContent = 'Finding the page and cleaning it…';
+    fitBox(...await imgSize(p.src));
+    A.src = urlFor('pa:' + p.id, p.src); B.removeAttribute('src');
+    B.style.clipPath = 'inset(0 0 100% 0)';
+    line.style.top = '0'; line.classList.add('loop');
+    const t0 = Date.now();
+    await processPage(p, !p.quad);
+    if (cancelled) break;
+    line.classList.remove('loop');
+    if (!p.out) continue;
+    // phase 2: straight page; the clean version is revealed behind the line
+    fitBox(p.w, p.h);
+    A.src = urlFor('po:' + p.id, p.orig || p.out); B.src = urlFor('pb:' + p.id, p.out);
+    await Promise.all([A.decode().catch(() => {}), B.decode().catch(() => {})]);
+    const dur = pages.length > 1 ? 700 : Math.max(900, 1800 - (Date.now() - t0) / 2);
+    const start = performance.now();
+    await new Promise(res => {
+      const step = now => {
+        const f = Math.min(1, (now - start) / dur), e = f < .5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+        line.style.top = (e * 100) + '%';
+        B.style.clipPath = `inset(0 0 ${100 - e * 100}% 0)`;
+        if (f < 1 && !cancelled) requestAnimationFrame(step); else res();
+      };
+      requestAnimationFrame(step);
+    });
+    $('#procHint').textContent = 'Done';
+    await sleep(pages.length > 1 ? 150 : 350);
+  }
+  if (cancelled) return;
+  const first = pages[0];
+  Nav.back(1, () => afterScan(pages, from, mode, first));
+}
+function afterScan(pages, from, mode, first) {
+  const unsure = first && (first.source === 'full' || (first.conf || 0) < 0.35) && mode !== 'id' && first.source !== 'book';
+  const show = () => {
+    if (from === 'home') openDocScreen();
+    else if (from === 'doc') renderDoc();
+    if (pages.length === 1 || mode === 'single') openPageById(first.id, true);
+    else if (from === 'page') showPage();
+    if (S.after === 'text') { const a = S.after; S.after = null; if (a) extractText([first]); }
+    else if (S.after === 'sign') { S.after = null; openEditor(first, { panel: 'sign' }); }
+  };
+  if (unsure) {
+    // not sure where the paper is: let the user place the corners (best guess already set)
+    openCrop(first, {
+      from: 'scan',
+      onNext: () => { first.autoQuad = first.autoQuad || first.quad; processPage(first); Nav.back(1, show); },
+      onCancel: () => show()
+    });
+  } else show();
+}
+
+/* ---------- browser camera (manual shutter) ---------- */
+const video = $('#camVideo'), overlay = $('#camOverlay');
+const cam = new Camera(video);
+const C = { on: false, capturing: false };
 async function startCamera() {
   setHint('Starting camera…');
   try {
@@ -211,21 +464,13 @@ async function startCamera() {
   if (Nav.top() !== 'camera' || document.hidden) { cam.stop(); return; }
   $('#camTorch').classList.toggle('hidden', !cam.canFlash);
   updateTorchBtn();
-  C.on = true; C.shown = null; C.target = null; C.hist = []; C.armed = true;
-  liveW();
-  setHint('Looking for document…');
-  liveLoop();
-  drawLoop();
+  C.on = true;
+  setHint(MODE_HINT[S.mode] || 'Tap the button to scan');
 }
-function stopCamera() {
-  C.on = false;
-  clearTimeout(C.loopTimer); cancelAnimationFrame(C.raf);
-  cam.stop();
-  octx.clearRect(0, 0, overlay.width, overlay.height);
-  setRing(0);
-}
+function stopCamera() { C.on = false; cam.stop(); }
 function closeCamera() {
   stopCamera();
+  if (S.noCamClose) { S.noCamClose = false; showScreen(S.camFrom === 'page' ? 'page' : S.camFrom === 'doc' ? 'doc' : 'home'); return; }
   if (S.camFrom === 'home') {
     if (S.doc && S.doc.pages.length) openDocScreen(); else { showScreen('home'); renderHome(); }
   } else if (S.camFrom === 'page') { showScreen('page'); showPage(); } else { showScreen('doc'); renderDoc(); }
@@ -234,18 +479,10 @@ document.addEventListener('visibilitychange', () => {
   if (Nav.top() !== 'camera') return;
   if (document.hidden) { if (C.on) stopCamera(); } else if (!C.on) startCamera();
 });
-
 function setHint(t) { $('#camHint').textContent = t; }
-function setRing(p) { $('#camShutter circle').style.strokeDashoffset = String(226 * (1 - Math.max(0, Math.min(1, p)))); }
 function setMode(m) {
   S.mode = m; ls.set('mode', m);
   document.querySelectorAll('#camModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-}
-function updateAutoBtn() {
-  const b = $('#camAuto');
-  b.classList.toggle('on', S.auto);
-  b.querySelector('use').setAttribute('href', S.auto ? '#i-auto' : '#i-hand');
-  b.querySelector('span').textContent = S.auto ? 'Auto' : 'Manual';
 }
 function updateTorchBtn() {
   const b = $('#camTorch');
@@ -265,142 +502,46 @@ function updateCamThumb() {
 $('#camClose').onclick = () => Nav.back();
 $('#camDone').onclick = () => Nav.back();
 $('#camThumb').onclick = () => Nav.back();
-$('#camAuto').onclick = () => { S.auto = !S.auto; ls.set('auto', S.auto ? '1' : '0'); updateAutoBtn(); toast(S.auto ? 'Auto capture on' : 'Auto capture off'); };
 $('#camTorch').onclick = async () => { await cam.setTorch(!cam.torch); updateTorchBtn(); };
-$('#camModes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setMode(b.dataset.mode); toast(MODE_TIPS[b.dataset.mode]); idShots = []; } });
-$('#camShutter').onclick = () => capture('manual');
-
-const MODE_TIPS = {
-  batch: 'Batch: scan many pages',
-  single: 'Single: scan one page and adjust',
-  id: 'ID card: scan the front, then the back',
-  book: 'Book: scan an open book, it is split into 2 pages'
-};
+$('#camModes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setMode(b.dataset.mode); setHint(MODE_HINT[b.dataset.mode]); idShots = []; } });
+$('#camShutter').onclick = () => capture();
 let idShots = [];
-function liveLoop() {
-  if (!C.on) return;
-  if (C.busy || C.capturing || Nav.top() !== 'camera' || video.readyState < 2 || !video.videoWidth) {
-    C.loopTimer = setTimeout(liveLoop, 60); return;
-  }
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const s = Math.min(1, 560 / Math.max(vw, vh));
-  const w = Math.round(vw * s), h = Math.round(vh * s);
-  if (frameCanvas.width !== w || frameCanvas.height !== h) { frameCanvas.width = w; frameCanvas.height = h; }
-  fctx.drawImage(video, 0, 0, w, h);
-  const id = fctx.getImageData(0, 0, w, h);
-  C.busy = true;
-  liveW().call('detect', { w, h, buf: id.data.buffer }, [id.data.buffer]).then(r => {
-    onDetect(r.quad ? r.quad.map(p => ({ x: p.x / s, y: p.y / s })) : null, vw, vh);
-  }).catch(() => { onDetect(null, vw, vh); }).finally(() => {
-    C.busy = false;
-    C.loopTimer = setTimeout(liveLoop, 30);
-  });
-}
-function quadMove(a, b) { let m = 0; for (let i = 0; i < 4; i++) m = Math.max(m, Math.hypot(a[i].x - b[i].x, a[i].y - b[i].y)); return m; }
-function onDetect(q, vw, vh) {
-  const now = performance.now(), diag = Math.hypot(vw, vh);
-  C.vw = vw; C.vh = vh;
-  if (!q) {
-    if (++C.miss >= 3) { C.target = null; C.hist = []; C.steadyStart = 0; C.armed = true; }
-  } else {
-    C.miss = 0;
-    C.target = q;
-    C.hist.push({ t: now, q });
-    while (C.hist.length && C.hist[0].t < now - 1200) C.hist.shift();
-    if (!C.armed && C.lastCapQuad && quadMove(q, C.lastCapQuad) > diag * 0.12) C.armed = true;
-  }
-  // steady = the outline has hardly moved for ~1 s
-  let steady = false;
-  if (q && C.hist.length >= 3) {
-    const recent = C.hist.filter(h => h.t >= now - 1000);
-    steady = recent.every(h => quadMove(h.q, q) < diag * 0.018);
-    if (!steady) C.steadyStart = 0;
-    else if (!C.steadyStart) C.steadyStart = now;
-  } else C.steadyStart = 0;
-  const prog = C.steadyStart ? (now - C.steadyStart) / 1000 : 0;
-  if (C.capturing) return;
-  if (!q) { setHint(S.mode === 'id' && idShots.length ? 'Now scan the BACK of the card' : C.armed ? 'Looking for document…' : 'Place the next page'); setRing(0); return; }
-  if (S.auto && C.armed) {
-    setRing(prog);
-    setHint(steady ? 'Hold steady…' : 'Document found');
-    if (prog >= 1) capture('auto');
-  } else {
-    setRing(0);
-    setHint(S.auto ? 'Place the next page' : 'Tap the button to scan');
-  }
-}
-function drawLoop() {
-  if (!C.on) return;
-  C.raf = requestAnimationFrame(drawLoop);
-  const r = overlay.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  if (overlay.width !== Math.round(r.width * dpr) || overlay.height !== Math.round(r.height * dpr)) {
-    overlay.width = Math.round(r.width * dpr); overlay.height = Math.round(r.height * dpr);
-  }
-  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  octx.clearRect(0, 0, r.width, r.height);
-  const t = C.target;
-  if (t) {
-    if (!C.shown) C.shown = t.map(p => ({ ...p }));
-    else C.shown = C.shown.map((p, i) => ({ x: p.x + (t[i].x - p.x) * 0.35, y: p.y + (t[i].y - p.y) * 0.35 }));
-  } else C.shown = null;
-  if (!C.shown || !C.vw) return;
-  const s = Math.min(r.width / C.vw, r.height / C.vh);
-  const ox = (r.width - C.vw * s) / 2, oy = (r.height - C.vh * s) / 2;
-  const P = C.shown.map(p => ({ x: ox + p.x * s, y: oy + p.y * s }));
-  octx.beginPath(); P.forEach((p, i) => i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y)); octx.closePath();
-  octx.fillStyle = 'rgba(61,220,132,.18)'; octx.fill();
-  octx.lineWidth = 3; octx.strokeStyle = '#3ddc84'; octx.lineJoin = 'round'; octx.stroke();
-  P.forEach(p => { octx.beginPath(); octx.arc(p.x, p.y, 6, 0, Math.PI * 2); octx.fillStyle = '#3ddc84'; octx.fill(); });
-}
-
-async function capture(how) {
+async function capture() {
   if (C.capturing || !C.on) return;
   C.capturing = true;
-  setRing(0);
   const fx = $('#camFlashFx');
   fx.classList.add('go'); setTimeout(() => fx.classList.remove('go'), 60);
   if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) { /* ignore */ }
-  setHint('Capturing…');
   try {
     const { blob } = await cam.takePhoto();
     if (!blob) throw new Error('No image');
     const portrait = video.videoHeight > video.videoWidth;
-    C.armed = false; C.lastCapQuad = C.target; C.steadyStart = 0;
-    if (S.mode === 'id') { await captureId(blob, portrait); return; }
+    if (S.mode === 'id') { await captureId(blob); return; }
     if (S.mode === 'book') { await captureBook(blob, portrait); return; }
     const page = await addPage(blob, { portrait, filter: S.filter });
     updateCamThumb();
     if (S.mode === 'single') {
-      openCrop(page, {
-        from: 'camera',
-        onNext: () => { processPage(page); Nav.back(2, () => openPageById(page.id)); },
-        onCancel: () => processPage(page)
-      });
+      stopCamera();
+      S.noCamClose = true;
+      Nav.back(1, () => scanReveal([page], S.camFrom, 'single'));
     } else {
       processPage(page, true);
       setHint(`Page ${S.doc.pages.length} added`);
-      toast(`Page ${S.doc.pages.length} added`, 1200);
     }
   } catch (e) {
     toast('Capture failed: ' + (e.message || e), 3000);
   } finally {
-    setTimeout(() => { C.capturing = false; }, 600);
+    setTimeout(() => { C.capturing = false; }, 500);
   }
 }
-
-async function captureId(blob, portrait) {
+async function captureId(blob) {
   idShots.push(blob);
-  if (idShots.length === 1) {
-    setHint('Now scan the BACK of the card');
-    toast('Front done. Turn the card over.', 2500);
-    return;
-  }
+  if (idShots.length === 1) { setHint('Now scan the BACK of the card'); toast('Front done. Turn the card over.', 2500); return; }
   const blobs = idShots; idShots = [];
   setHint('Making ID page…');
-  const r = await enqueue(() => procW().call('idcard', { blobs, filter: S.filter === 'original' ? 'magic' : S.filter }));
-  const page = await addPage(r.blob, { filter: 'original', quad: null, sw: r.w, sh: r.h });
+  const r = await enqueue(() => procW().call('idcard', { blobs, filter: S.filter === 'original' ? 'magicpro' : S.filter }));
+  const page = await addPage(r.blob, { filter: 'original', sw: r.w, sh: r.h, flat: false });
   page.quad = [{ x: 0, y: 0 }, { x: r.w - 1, y: 0 }, { x: r.w - 1, y: r.h - 1 }, { x: 0, y: r.h - 1 }];
-  if (r.found < 2) toast('Card edges were not clear; check the result', 3500);
   processPage(page);
   updateCamThumb();
   setHint('ID page added');
@@ -409,7 +550,6 @@ async function captureBook(blob, portrait) {
   setHint('Splitting pages…');
   const key = uid();
   const r = await enqueue(async () => {
-    // orientation check via a throw-away analyze, then split
     const a = await procW().call('analyze', { key, blob, portrait });
     return procW().call('book', { key, blob: a.blob || blob });
   });
@@ -420,16 +560,15 @@ async function captureBook(blob, portrait) {
     page.autoQuad = page.quad;
     processPage(page);
   }
-  if (!r.found) toast('Book edges not found; used the whole photo', 3000);
   updateCamThumb();
   setHint(S.doc.pages.length + ' pages');
 }
 
-/* ================= CROP ================= */
+/* ================= CROP (corner adjust) ================= */
 const crop = new CropEditor({
   onSnap: async (quad) => {
     const p = cropCtx && cropCtx.page;
-    if (!p) return null;
+    if (!p || isNative) return null;
     const r = await procW().call('snap', { key: p.id, blob: p.src, quad });
     return r.quad;
   }
@@ -446,19 +585,15 @@ async function openCrop(page, ctx) {
     if (c && !c.done && c.onCancel) c.onCancel();
   });
   try {
-    if (page.sw == null) await enqueue(() => analyzePage(page));
+    if (page.sw == null || !page.autoQuad) await enqueue(() => analyzePage(page));
     if (!cropCtx || cropCtx.page !== page) return;
-    await crop.open(urlFor('src:' + page.id, page.src), page.sw, page.sh, page.quad);
-    if (!page.autoQuad) toast('No edges found. Drag the corners to the paper.', 3000);
+    await crop.open(urlFor('src:' + page.id, page.src), page.sw, page.sh, page.quad || page.autoQuad);
   } catch (e) {
     toast('Could not open image: ' + e.message, 3500);
   }
 }
 $('#cropBack').onclick = () => Nav.back();
-$('#cropAuto').onclick = () => {
-  const p = cropCtx && cropCtx.page;
-  if (p && p.autoQuad) crop.setQuad(p.autoQuad); else toast('No edges found');
-};
+$('#cropAuto').onclick = () => { const p = cropCtx && cropCtx.page; if (p && p.autoQuad) crop.setQuad(p.autoQuad); };
 $('#cropFull').onclick = () => crop.setQuad(crop.full());
 $('#cropOk').onclick = () => {
   if (!cropCtx || !crop.quad) return;
@@ -599,10 +734,11 @@ function openPage(i) {
   showPage();
   Nav.push('page', () => { closeFilterBar(true); showScreen('doc'); renderDoc(); });
 }
-function openPageById(id) {
+function openPageById(id, withFilters) {
   const i = S.doc.pages.indexOf(id);
   if (i < 0) return;
   if (Nav.top() === 'page') { S.cur = i; showPage(); } else openPage(i);
+  if (withFilters && $('#filterPanel').classList.contains('hidden')) $('#pageFilter').onclick();
 }
 function curPage() { return S.pages.get(S.doc.pages[S.cur]); }
 function showPage() {
@@ -611,10 +747,10 @@ function showPage() {
   $('#pageTitle').textContent = `${S.cur + 1} / ${S.doc.pages.length}`;
   $('#pageImg').src = urlFor('out:' + p.id, pageBlob(p));
   $('#pageBusy').classList.toggle('hidden', !p.busy);
-  if (!$('#filterBar').classList.contains('hidden')) markFilter();
+  if (!$('#filterPanel').classList.contains('hidden')) markFilter();
 }
 $('#pageBack').onclick = () => Nav.back();
-$('#pageEdit').onclick = () => { closeFilterBar(); openEditor(curPage()); };
+$('#pageEdit').onclick = () => afterFilters(() => openEditor(curPage()));
 function rotatePage(p) { p.rot = (p.rot + 1) % 4; if (p.edits) rotateEdits(p.edits, 1); previews.delete(p.id); return processPage(p); }
 $('#pageCrop').onclick = () => {
   const p = curPage();
@@ -667,15 +803,15 @@ $('#pageInfo').onclick = () => {
 /* filters */
 const previews = new Map(); // pageId -> {filter: url}
 $('#pageFilter').onclick = () => {
-  if (!$('#filterBar').classList.contains('hidden')) { Nav.back(); return; }
-  $('#filterBar').classList.remove('hidden');
+  if (!$('#filterPanel').classList.contains('hidden')) { Nav.back(); return; }
+  $('#filterPanel').classList.remove('hidden');
   $('#pageFilter').classList.add('on');
   Nav.push('filters', () => closeFilterBar(true));
   buildFilterBar();
 };
 function closeFilterBar(fromNav) {
-  if ($('#filterBar').classList.contains('hidden')) return;
-  $('#filterBar').classList.add('hidden');
+  if ($('#filterPanel').classList.contains('hidden')) return;
+  $('#filterPanel').classList.add('hidden');
   $('#pageFilter').classList.remove('on');
   if (!fromNav) Nav.back();
 }
@@ -699,9 +835,7 @@ async function buildPreviews(p) {
     if (pv['_' + f]) continue;
     pv['_' + f] = 1;
     enqueue(async () => {
-      if (p.sw == null) await analyzePage(p);
-      const r = await procW().call('render', { key: p.id, blob: p.src, quad: p.quad, filter: f, rot: p.rot, maxSide: 500, quality: 0.7 });
-      pv[f] = URL.createObjectURL(r.thumb);
+      pv[f] = URL.createObjectURL(await smallRender(p, f));
       const im = $(`#filterBar button[data-f="${f}"] img`);
       if (im && curPage() === p) im.src = pv[f];
     }).catch(() => { delete pv['_' + f]; });
@@ -715,6 +849,48 @@ $('#filterBar').addEventListener('click', e => {
   setFilter(p, b.dataset.f);
   markFilter();
 });
+
+/* small preview of a page with a filter (filter buttons) */
+async function smallRender(p, f) {
+  if (isNative) {
+    const r = await nativeCall(p, 'process', { quad: p.quad ? qToArr(p.quad) : null, filter: f, rotate: p.rot || 0, maxSide: 420, dewarp: p.flat !== false });
+    return b64toBlob(r.pages[0].image);
+  }
+  if (p.sw == null) await analyzePage(p);
+  const r = await procW().call('render', { key: p.id, blob: p.src, quad: p.quad, filter: f, rot: p.rot, maxSide: 500, quality: 0.7, dewarp: p.flat !== false });
+  return r.thumb;
+}
+/* Compare: hold to see the photo before cleaning */
+(() => {
+  const b = $('#fCompare');
+  const on = () => { const p = curPage(); if (p && p.orig) { $('#pageImg').src = urlFor('cmp:' + p.id, p.orig); b.classList.add('on'); } };
+  const off = () => { b.classList.remove('on'); showPage(); };
+  b.addEventListener('pointerdown', on);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, off));
+  b.addEventListener('click', () => { if (!('ontouchstart' in window)) toast('Hold to compare'); });
+})();
+$('#fAll').onclick = async () => {
+  const cur = curPage();
+  const others = S.doc.pages.map(id => S.pages.get(id)).filter(p => p && p !== cur && p.filter !== cur.filter);
+  if (!others.length) { toast('All pages already use ' + FILTERS.find(x => x[0] === cur.filter)[1]); return; }
+  others.forEach(p => { p.filter = cur.filter; previews.delete(p.id); processPage(p); });
+  toast(`${FILTERS.find(x => x[0] === cur.filter)[1]} applied to all pages`);
+};
+// close the filter panel first (one Back step), then open the next screen
+function afterFilters(fn) { if ($('#filterPanel').classList.contains('hidden')) fn(); else { $('#filterPanel').classList.add('hidden'); $('#pageFilter').classList.remove('on'); Nav.back(1, fn); } }
+$('#pageText').onclick = () => afterFilters(() => extractText([curPage()]));
+
+/* Extract Text (OCR) */
+function extractText(pages) {
+  return openOcr({
+    pages,
+    getClean: async p => { await waitPage(p); return cleanImage(p); },
+    onSaved: async (p, text) => {
+      p.ocr = text; await savePage(p);
+      if (S.doc) { S.doc.ocr = S.doc.pages.map(id => (S.pages.get(id) || {}).ocr || '').join('\n'); await DB.putDoc(S.doc); }
+    }
+  });
+}
 
 function setFilter(p, f) {
   p.filter = f;
@@ -739,30 +915,22 @@ async function importFiles(files, from) {
   if (!files.length) { toast('Please choose image files'); return; }
   const pages = [];
   for (const f of files) pages.push(await addPage(f, { filter: S.filter }));
-  if (pages.length === 1) {
-    const page = pages[0];
-    openCrop(page, {
-      from: 'import',
-      onNext: () => {
-        processPage(page);
-        Nav.back(1, () => {
-          if (from === 'home') openDocScreen();
-          openPageById(page.id);
-        });
-      },
-      onCancel: () => { processPage(page); if (from === 'home') openDocScreen(); else if (from === 'doc') renderDoc(); }
-    });
-  } else {
-    pages.forEach(p => processPage(p, true));
-    if (from === 'home') openDocScreen();
-    else if (from === 'doc') renderDoc();
-    else showPage();
-    toast(`${pages.length} pages added`);
-  }
+  await scanReveal(pages, from, pages.length === 1 ? 'single' : 'batch');
 }
 
 /* ================= SHARE TARGET (photos shared from other apps) ================= */
+async function nativeShared() {
+  try {
+    const r = await Scanner.getShared();
+    if (!r.paths || !r.paths.length) return;
+    const files = [];
+    for (const path of r.paths) files.push(new File([b64toBlob((await Scanner.readFile({ path })).data)], 'shared.jpg', { type: 'image/jpeg' }));
+    newDoc(); S.insertAt = null;
+    await importFiles(files, 'home');
+  } catch (e) { toast('Could not open shared image'); }
+}
 async function checkShared() {
+  if (isNative) { nativeShared(); Scanner.addListener('shared', () => nativeShared()); return; }
   if (!location.search.includes('share=1')) return;
   history.replaceState(history.state, '', location.pathname);
   try {
@@ -835,6 +1003,15 @@ async function openEditor(p, opts) {
   editor.open(p, opts);
 }
 function loadPreviews(p, cb) {
+  if (isNative || true) {
+    let pv = previews.get(p.id);
+    if (!pv) { pv = {}; previews.set(p.id, pv); }
+    for (const [f] of FILTERS) {
+      if (pv[f]) { cb(f, pv[f]); continue; }
+      enqueue(async () => { if (!pv[f]) pv[f] = URL.createObjectURL(await smallRender(p, f)); cb(f, pv[f]); }).catch(() => {});
+    }
+    return;
+  }
   let pv = previews.get(p.id);
   if (!pv) { pv = {}; previews.set(p.id, pv); }
   for (const [f] of FILTERS) {
@@ -904,7 +1081,7 @@ async function saveAction(v, only, shareFirst) {
   try { await ensureReady(pages); } catch (e) { toast(e.message); return; }
   if (v === 'pdf') return pdfDialog(pages, shareFirst);
   if (v === 'img') return imageDialog(pages);
-  if (v === 'txt' || v === 'copy') return textDialog(pages, v === 'copy');
+  if (v === 'txt' || v === 'copy') return extractText(pages);
 }
 
 /* --- PDF --- */
@@ -1047,9 +1224,66 @@ function customSheet(html) { return Promise.resolve(openCustomSheet(html)); }
 
 /* ================= UPDATES ================= */
 $('#homeMore').onclick = async () => {
-  const v = await menuDlg([{ icon: 'update', label: 'Check for update', value: 'update' }]);
-  if (v === 'update') updateDialog();
+  const v = await menuDlg([{ icon: 'update', label: 'Check for update', value: 'update' }, { icon: 'user', label: 'Settings', value: 'acc' }]);
+  if (v === 'update') checkUpdate(true);
+  else if (v === 'acc') setTab('account');
 };
+async function checkUpdate(manual) {
+  if (!isNative) { if (manual) updateDialog(); return; }
+  let info, rel;
+  try { info = await Scanner.appInfo(); } catch (e) { return; }
+  try { rel = await latestRelease(); } catch (e) { if (manual) toast("Couldn't check. Connect to the internet and try again.", 3000); return; }
+  if (rel.code <= info.versionCode) {
+    if (manual) infoDlg("You're up to date", `<p>Cam Scanner <b>${esc(info.versionName)}</b> is the latest version.</p>`);
+    return;
+  }
+  if (!manual && S.updLater) return;
+  updatePopup(rel, info);
+}
+async function updatePopup(rel, info) {
+  const ui = await customSheet(`<h3>Update available – v${esc(rel.name)}</h3>
+    <p class="upd-ver">You have ${esc(info.versionName)}</p>
+    <div class="opt-label">What's new</div>${notesHtml(rel.notes)}
+    <p class="upd-safe">Your scans are kept.</p>
+    <div class="progress hidden" id="uProg"><i></i></div><p class="upd-status hidden" id="uStatus"></p>
+    <div class="row" id="uBtns"><button class="btn sec" data-v="later">Later</button><button class="btn pri" data-v="go">${icon('update')} Update Now</button></div>`);
+  ui.querySelector('[data-v=later]').onclick = () => { S.updLater = true; Nav.back(); };
+  ui.querySelector('[data-v=go]').onclick = async () => {
+    const prog = ui.querySelector('#uProg'), st = ui.querySelector('#uStatus');
+    prog.classList.remove('hidden'); st.classList.remove('hidden');
+    ui.querySelector('#uBtns').innerHTML = '';
+    st.textContent = 'Downloading…';
+    const h = await Scanner.addListener('downloadProgress', e => {
+      if (e.total > 0) prog.firstChild.style.width = Math.round(e.loaded / e.total * 100) + '%';
+      st.textContent = e.total > 0 ? `Downloading ${fmtSize(e.loaded)} of ${fmtSize(e.total)}` : `Downloading ${fmtSize(e.loaded)}`;
+    });
+    let path;
+    try { path = (await Scanner.downloadApk({ url: DIRECT_APK })).path; } catch (e) {
+      h.remove(); st.textContent = e.message;
+      ui.querySelector('#uBtns').innerHTML = '<button class="btn sec" data-v="close">Close</button>';
+      ui.querySelector('[data-v=close]').onclick = () => Nav.back();
+      return;
+    }
+    h.remove();
+    prog.firstChild.style.width = '100%';
+    const install = async () => {
+      const r = await Scanner.installApk({ path });
+      if (r.needsPermission) {
+        st.innerHTML = 'Allow Cam Scanner to install updates: turn on <b>Allow from this source</b>, then come back here.';
+        ui.querySelector('#uBtns').innerHTML = '<button class="btn sec" data-v="close">Later</button><button class="btn pri" data-v="inst">Install</button>';
+        ui.querySelector('[data-v=close]').onclick = () => Nav.back();
+        ui.querySelector('[data-v=inst]').onclick = install;
+        const rh = await AppPlugin.addListener('resume', () => { rh.remove(); install(); });
+      } else {
+        st.textContent = 'Opening the installer… tap Update there.';
+        ui.querySelector('#uBtns').innerHTML = '<button class="btn sec" data-v="close">Close</button><button class="btn pri" data-v="inst">Install</button>';
+        ui.querySelector('[data-v=close]').onclick = () => Nav.back();
+        ui.querySelector('[data-v=inst]').onclick = install;
+      }
+    };
+    install();
+  };
+}
 $('#updOpen').onclick = () => { $('#updNote').classList.add('hidden'); updateDialog(S.pendingRelease); };
 $('#updClose').onclick = () => $('#updNote').classList.add('hidden');
 
@@ -1131,6 +1365,7 @@ async function updateDialog(known) {
   };
 }
 function quietUpdateCheck() {
+  if (isNative) { setTimeout(() => checkUpdate(false), 2500); return; }
   setTimeout(async () => {
     const rel = await quietCheck();
     if (!rel) return;
@@ -1141,6 +1376,16 @@ function quietUpdateCheck() {
 }
 
 /* ================= start ================= */
+initOcrScreen(() => S.doc && S.doc.name);
+if (isNative && AppPlugin) {
+  // Back closes the top dialog/screen; on Home, twice within 2 s exits
+  AppPlugin.addListener('backButton', () => {
+    if (Nav.stack.length) { history.back(); return; }
+    const now = Date.now();
+    if (now - (S.lastBack || 0) < 2000) AppPlugin.exitApp();
+    else { S.lastBack = now; toast('Press back again to exit', 2000); }
+  });
+}
 readLaunchVersion();
 Nav.init();
 renderHome();

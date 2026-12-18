@@ -76,20 +76,20 @@ export class CropEditor {
     c.fillStyle = 'rgba(0,0,0,.5)';
     c.fill('evenodd');
     c.beginPath(); P.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.closePath();
-    c.lineWidth = 2.5; c.strokeStyle = ok ? '#3ddc84' : '#ff5252'; c.stroke();
+    c.lineWidth = 2.5; c.strokeStyle = ok ? '#ff5a52' : '#ff5252'; c.stroke();
     // edge handles
     for (let i = 0; i < 4; i++) {
       const a = P[i], b = P[(i + 1) % 4];
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, ang = Math.atan2(b.y - a.y, b.x - a.x);
       c.save(); c.translate(mx, my); c.rotate(ang);
-      c.fillStyle = '#fff'; c.strokeStyle = ok ? '#3ddc84' : '#ff5252'; c.lineWidth = 2;
+      c.fillStyle = '#fff'; c.strokeStyle = ok ? '#ff5a52' : '#ff5252'; c.lineWidth = 2;
       c.beginPath(); c.roundRect ? c.roundRect(-14, -4, 28, 8, 4) : c.rect(-14, -4, 28, 8); c.fill(); c.stroke();
       c.restore();
     }
     P.forEach((p, i) => {
       c.beginPath(); c.arc(p.x, p.y, HANDLE_R, 0, Math.PI * 2);
-      c.fillStyle = this.drag && this.drag.corner === i ? 'rgba(61,220,132,.55)' : 'rgba(255,255,255,.35)';
-      c.fill(); c.lineWidth = 3; c.strokeStyle = ok ? '#3ddc84' : '#ff5252'; c.stroke();
+      c.fillStyle = this.drag && this.drag.corner === i ? 'rgba(255,90,82,.55)' : 'rgba(255,255,255,.35)';
+      c.fill(); c.lineWidth = 3; c.strokeStyle = ok ? '#ff5a52' : '#ff5252'; c.stroke();
     });
   }
 
@@ -177,7 +177,7 @@ export class CropEditor {
     const f = W / srcSize;
     c.beginPath();
     this.quad.forEach((q, i) => { const x = (q.x - sx) * f, y = (q.y - sy) * f; i ? c.lineTo(x, y) : c.moveTo(x, y); });
-    c.closePath(); c.lineWidth = 2 * k; c.strokeStyle = '#3ddc84'; c.stroke();
+    c.closePath(); c.lineWidth = 2 * k; c.strokeStyle = '#ff5a52'; c.stroke();
     c.beginPath(); c.moveTo(W / 2 - 10 * k, W / 2); c.lineTo(W / 2 + 10 * k, W / 2); c.moveTo(W / 2, W / 2 - 10 * k); c.lineTo(W / 2, W / 2 + 10 * k);
     c.lineWidth = 1.5 * k; c.strokeStyle = '#fff'; c.stroke();
   }

@@ -7,22 +7,22 @@
  */
 const BUILD = '__BUILD__';
 const APP_CACHE = 'cs-app-' + BUILD;
-const LIB_CACHE = 'cs-lib-v2'; // bump only when a file in LIBS changes
+const LIB_CACHE = 'cs-lib-v3'; // bump only when a file in LIBS changes
 const SHARE_CACHE = 'cs-share';
 
 const CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css',
   'js/app.js', 'js/ui.js', 'js/db.js', 'js/imgworker.js', 'js/camera.js', 'js/crop.js',
-  'js/worker.js', 'js/scan-core.js', 'js/editor.js', 'js/compose.js', 'js/export.js', 'js/update.js',
+  'js/worker.js', 'js/scan-core.js', 'js/editor.js', 'js/compose.js', 'js/export.js', 'js/update.js', 'js/native.js', 'js/ocr.js', 'fonts/Nikosh.ttf',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
 ];
 const LIBS = [
   'lib/opencv.js',
   'lib/tesseract/tesseract.min.js', 'lib/tesseract/worker.min.js',
-  'lib/tesseract/tesseract-core-simd-lstm.wasm.js', 'lib/tesseract/tesseract-core-lstm.wasm.js',
-  'lib/tesseract/lang/ben.traineddata.gz', 'lib/tesseract/lang/eng.traineddata.gz'
+  'lib/tesseract/tesseract-core-simd-lstm.wasm.js', 'lib/tesseract/tesseract-core-lstm.wasm.js'
 ];
+// lib/tesseract/best/*.traineddata.gz (23 MB) are downloaded on the first Extract Text and then kept
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -44,7 +44,7 @@ self.addEventListener('activate', (e) => {
   })());
 });
 
-function isLib(url) { return LIBS.some(l => url.pathname.endsWith('/' + l)); }
+function isLib(url) { return url.pathname.includes('/lib/'); }
 
 async function networkFirst(req) {
   const cache = await caches.open(APP_CACHE);
