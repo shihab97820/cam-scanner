@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cam Scanner v2 preview</title>
+<meta name="claude:search" content="Preview of the Cam Scanner v2 document scanner app: red home screen with quick actions, scan-line processing, clean page result with filters, Extract Text in Bangla, corner adjust and update popup. Before and after photos show scan quality next to reference images.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;600&family=Hind+Siliguri:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f4f4,#141111);--card:light-dark(#fff,#1f1a1a);--ink:light-dark(#1d1717,#f1eaea);--mute:light-dark(#6f6565,#a99c9c);--red:#d32f2f;--line:light-dark(#eadfdf,#2f2828)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Hind Siliguri",system-ui,sans-serif;overflow-x:clip}
+.top{background:var(--red);color:#fff;padding:36px 20px 30px}
+.top div,.wrap{max-width:1240px;margin:0 auto}
+h1{font:700 clamp(30px,5vw,46px)/1.05 "Inter Tight",sans-serif;margin:0 0 10px}
+.top p{margin:0;max-width:70ch;opacity:.95}
+.top a{color:#fff;font-weight:600}
+.wrap{padding:8px 16px 60px}
+h2{font:700 26px/1.15 "Inter Tight",sans-serif;margin:40px 0 6px}
+.lead{color:var(--mute);margin:0 0 16px;max-width:72ch}
+.bn{font-family:"Hind Siliguri",sans-serif}
+.row{display:flex;gap:14px;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x mandatory}
+figure{margin:0;flex:none;width:210px;scroll-snap-align:start}
+.row img{width:210px;aspect-ratio:400/860;object-fit:cover;object-position:top;border-radius:18px;border:1px solid var(--line);display:block;background:var(--card);cursor:zoom-in}
+figcaption{font-size:13.5px;margin-top:6px}
+.ba{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px}
+.pair{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px}
+.pair .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pair img{width:100%;height:240px;object-fit:contain;background:#777;border-radius:8px;display:block;cursor:zoom-in}
+.pair img+img,.pair .two img:last-child{background:#fff}
+.pair p{margin:8px 2px 2px;font-size:14px}
+.tag{font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:light-dark(#fdecec,#3a1d1d);color:var(--red);margin-right:6px}
+.ref{width:100%;border-radius:14px;border:1px solid var(--line);display:block;margin-top:10px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;font:17px/1.6 "Hind Siliguri",sans-serif;white-space:pre-wrap;margin:0}
+.z{position:fixed;inset:0;background:rgba(0,0,0,.85);display:grid;place-items:center;padding:16px;z-index:9}
+.z img{max-width:100%;max-height:92vh;border-radius:12px}
+ul{margin:6px 0 0;padding-left:20px}li{margin:3px 0}
+</style>
+</head>
+<body>
+<header class="top"><div>
+<h1>Cam Scanner v2</h1>
+<p>Real app, running in a phone-size browser. Live web UI: <a href="https://shihab97820.github.io/cam-scanner/">shihab97820.github.io/cam-scanner</a>. The APK is not built yet. <span class="bn">APK এখনো বানানো হয়নি, আপনার "OK, build APK"-এর অপেক্ষায়।</span></p>
+</div></header>
+<main class="wrap">
+<h2>Home and tabs</h2>
+<p class="lead">Red theme, quick actions, recents with star and grid/list, bottom navigation with the big camera button.</p>
+<div class="row" id="r1"></div>
+
+<h2>Scan flow</h2>
+<p class="lead">Shutter → scan line moves over the photo while the page is found and cleaned → clean, straight page with filters. If the page outline is unsure, the corner screen opens with the best guess (no "No edges found").</p>
+<div class="row" id="r2"></div>
+
+<h2>Extract Text (Nikosh)</h2>
+<p class="lead">Offline result from the test letter above (Tesseract best ben + eng, about 3 s on a PC). With a Gemini key it reads online first. <span class="bn">অফলাইন ফলাফল, কোনো ঠিক করা ছাড়া:</span></p>
+<pre id="ocr"></pre>
+
+<h2>Update popup (Android app)</h2>
+<div class="row" id="r3"></div>
+
+<h2>Scan quality: before and after</h2>
+<p class="lead">Same native engine that runs in the APK (Java + OpenCV), run on a PC. Your two video frames are low-resolution phone screen recordings; real photos from the CameraX camera are much sharper.</p>
+<div class="ba" id="ba"></div>
+<h2>Your reference targets</h2>
+<img class="ref" src="ba/target-results.jpg" alt="Target before and after results">
+<img class="ref" src="ba/target-ui.jpg" alt="Target home and filter design">
+</main>
+<script>
+{
+const fig=(f,c)=>`<figure><img src="${f}.png" alt="${c}" loading="lazy"><figcaption>${c}</figcaption></figure>`;
+document.getElementById('r1').innerHTML=[['01-home','Home'],['02-home-dark','Home, dark theme'],['08-files','Files'],['09-tools','Tools (scanner only)'],['10-account','Account: theme, Gemini key, update']].map(a=>fig(...a)).join('');
+document.getElementById('r2').innerHTML=[['03-scanning-line','Scan line over the photo'],['04-scanning-reveal','Clean page appears behind the line'],['05-result-filters','Result: 6 filters, Compare, Apply to all'],['07-corner-adjust','Unsure: corner screen opens'],['06-extract-text','Extract Text in Nikosh']].map(a=>fig(...a)).join('');
+document.getElementById('r3').innerHTML=[['11-update-popup','Update available – Later / Update Now'],['12-update-downloading','Download inside the app'],['13-update-permission','Allow installing updates']].map(a=>fig(...a)).join('');
+const ba=[['letter','Office letter: dark table, tilt, shadow'],['c-14-25-18-12','Your crumpled receipt (CamScanner video frame)'],['c-14-25-22-15','Same receipt (your app video frame)'],['syn-dark_shadow-book','Open book: split later in Book mode'],['syn-wood_wrinkle_shadow','Wrinkled page, wood table, shadow'],['syn-white_lowlight','White table, low light']];
+document.getElementById('ba').innerHTML=ba.map(([n,c])=>`<div class="pair"><div class="two"><img src="ba/${n}-before.jpg" alt="Before: ${c}"><img src="ba/${n}-after.jpg" alt="After: ${c}"></div><p><span class="tag">Before → After</span>${c}</p></div>`).join('');
+fetch('letter-ocr.txt').then(r=>r.text()).then(t=>{document.getElementById('ocr').textContent=t});
+document.addEventListener('click',e=>{const i=e.target.closest('img');if(!i||i.closest('.z'))return;const z=document.createElement('div');z.className='z';const im=document.createElement('img');im.src=i.src;z.appendChild(im);z.onclick=()=>z.remove();document.body.appendChild(z)});
+}
+</script>
+</body>
+</html>
