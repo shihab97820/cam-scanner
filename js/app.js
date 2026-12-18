@@ -247,7 +247,7 @@ $('#themeSeg').onclick = e => {
 };
 $('#gemSave').onclick = () => {
   const k = $('#gemKey').value.trim();
-  if (k && !/^[A-Za-z0-9_\-]{20,}$/.test(k)) { toast('That does not look like a Gemini key'); return; }
+  if (/\s/.test(k)) { toast('The key must not contain spaces'); return; }
   setGeminiKey(k); renderAccount(); toast(k ? 'Key saved on this phone' : 'Key removed');
 };
 $('#accUpdate').onclick = () => checkUpdate(true);
