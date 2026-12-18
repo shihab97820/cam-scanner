@@ -478,18 +478,31 @@
     else m.copyTo(out);
     return out;
   }
-  /* mode: 'original' | 'magic' | 'gray' | 'bw'.  Returns new RGBA Mat. */
+  /* Filters: 'original' | 'lighten' | 'enhance' | 'magicpro' | 'noshadow' | 'bw' (+ old names 'magic', 'gray').
+   * Each colour filter divides out the paper background (shadows, finger marks, uneven light), then
+   * applies its own tone curve and sharpening. Returns a new RGBA Mat. */
+  SC.FILTERS = ['original', 'lighten', 'enhance', 'magicpro', 'noshadow', 'bw'];
+  const TONE = {          // lo, hi, gamma, sharpen amount, how much of the flattening to use
+    lighten: [0, 245, 0.9, 0.3, 0.6],
+    enhance: [12, 238, 1.2, 0.6, 1],
+    magicpro: [18, 226, 1.4, 0.9, 1],
+    noshadow: [4, 250, 1.0, 0.3, 1],
+    magic: [24, 214, 1.55, 1.0, 1]
+  };
   SC.enhance = function (cv, rgba, mode) {
     if (mode === 'original' || !mode) { const o = new cv.Mat(); rgba.copyTo(o); return o; }
     const long = Math.max(rgba.cols, rgba.rows);
     const sharpSigma = Math.max(0.8, long / 2600);
-    if (mode === 'magic') {
+    if (TONE[mode]) {
+      const [lo, hi, g, amt, mix] = TONE[mode];
       const rgb = new cv.Mat();
       cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB);
-      const flat = flatten(cv, rgb, rgb);
-      const lut = makeLut(cv, 16, 232, 1.35);
+      let flat = flatten(cv, rgb, rgb);
+      if (mix < 1) { const m = new cv.Mat(); cv.addWeighted(flat, mix, rgb, 1 - mix, 0, m); flat.delete(); flat = m; }
+      const lut = makeLut(cv, lo, hi, g);
       cv.LUT(flat, lut, flat);
-      const sh = unsharp(cv, flat, sharpSigma, 0.7);
+      const sh = unsharp(cv, flat, sharpSigma, amt);
+      if (mode === 'magicpro' || mode === 'magic') cleanPaper(cv, sh);
       const out = toRGBA(cv, sh);
       rgb.delete(); flat.delete(); lut.delete(); sh.delete();
       return out;
@@ -521,6 +534,163 @@
     const out = toRGBA(cv, res);
     gray.delete(); flat.delete(); res.delete();
     return out;
+  };
+
+  // Magic Pro: near-white, colourless pixels become pure white (no grey speckle on the paper)
+  function cleanPaper(cv, rgb) {
+    const d = rgb.data;
+    for (let i = 0; i < d.length; i += 3) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const mn = Math.min(r, g, b), mx = Math.max(r, g, b);
+      if (mn > 206 && mx - mn < 30) { d[i] = d[i + 1] = d[i + 2] = 255; }
+    }
+  }
+
+  /* ---------- paper as the largest bright, colourless region ----------
+   * Finds the page when its edges are weak or run off the photo (crumpled paper filling the frame),
+   * where edge-based detection tends to lock onto boxes printed on the page. */
+  function paperScore(cv, rgbSmall) {
+    const lab = new cv.Mat();
+    cv.cvtColor(rgbSmall, lab, cv.COLOR_RGB2Lab);
+    const W = lab.cols, H = lab.rows, d = lab.data;
+    const s = new cv.Mat(H, W, cv.CV_8UC1), sd = s.data;
+    for (let i = 0, n = W * H; i < n; i++) {
+      const L = d[i * 3], a = d[i * 3 + 1] - 128, b = d[i * 3 + 2] - 128;
+      const v = L - 1.6 * Math.sqrt(a * a + b * b);
+      sd[i] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+    lab.delete();
+    return s;
+  }
+  SC.segment = function (cv, rgba, opts) {
+    const work = (opts && opts.work) || 480;
+    const W0 = rgba.cols, H0 = rgba.rows, sc = Math.min(1, work / Math.max(W0, H0));
+    const rgb = new cv.Mat(), small = new cv.Mat();
+    cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB);
+    cv.resize(rgb, small, new cv.Size(Math.round(W0 * sc), Math.round(H0 * sc)), 0, 0, cv.INTER_AREA);
+    rgb.delete();
+    const W = small.cols, H = small.rows, A = W * H;
+    const s = paperScore(cv, small);
+    small.delete();
+    cv.GaussianBlur(s, s, new cv.Size(0, 0), 3);
+    const bin = new cv.Mat();
+    cv.threshold(s, bin, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU);
+    s.delete();
+    const k1 = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(15, 15));
+    const k2 = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(9, 9));
+    cv.morphologyEx(bin, bin, cv.MORPH_CLOSE, k1);
+    cv.morphologyEx(bin, bin, cv.MORPH_OPEN, k2);
+    k1.delete(); k2.delete();
+    const cs = new cv.MatVector(), hi = new cv.Mat();
+    cv.findContours(bin, cs, hi, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    bin.delete(); hi.delete();
+    let best = -1, bestA = 0;
+    for (let i = 0; i < cs.size(); i++) { const a = cv.contourArea(cs.get(i)); if (a > bestA) { bestA = a; best = i; } }
+    let res = null;
+    if (best >= 0 && bestA > A * 0.15 && bestA < A * 0.995) {
+      const hull = new cv.Mat(), ap = new cv.Mat();
+      cv.convexHull(cs.get(best), hull, false, true);
+      const peri = cv.arcLength(hull, true);
+      cv.approxPolyDP(hull, ap, 0.012 * peri, true);
+      let pts = matToPts(ap);
+      if (pts.length > 22) { cv.approxPolyDP(hull, ap, 0.025 * peri, true); pts = matToPts(ap); }
+      const q = pts.length >= 4 ? orderQuad(maxAreaQuad(pts)) : null;
+      if (q && isConvex(q)) {
+        const qa = quadArea(q);
+        res = { quad: q.map(p => ({ x: p.x / sc, y: p.y / sc })), fill: bestA / qa, area: qa / A, conf: Math.min(1, bestA / qa) * 0.8 };
+      }
+      hull.delete(); ap.delete();
+    }
+    cs.delete();
+    return res;
+  };
+
+  /* Best page outline. Never null: edge detection, paper segmentation, or the whole photo. */
+  SC.detectBest = function (cv, rgba, opts) {
+    const e = SC.detect(cv, rgba, { work: (opts && opts.work) || 640 });
+    const s = SC.segment(cv, rgba);
+    const A = rgba.cols * rgba.rows;
+    let pick;
+    if (e && s) {
+      const ea = quadArea(e.quad) / A, sa = s.area;
+      // edge result much smaller than the paper blob = it found a box printed on the page
+      pick = (sa > ea * 1.35 && s.fill > 0.8) ? { quad: s.quad, conf: s.conf, source: 'paper' } : { quad: e.quad, conf: e.conf, source: 'edges' };
+    } else if (e) pick = { quad: e.quad, conf: e.conf, source: 'edges' };
+    else if (s && s.fill > 0.7) pick = { quad: s.quad, conf: s.conf, source: 'paper' };
+    if (!pick) {
+      const m = 0.02, W = rgba.cols - 1, H = rgba.rows - 1;
+      return { quad: [{ x: W * m, y: H * m }, { x: W * (1 - m), y: H * m }, { x: W * (1 - m), y: H * (1 - m) }, { x: W * m, y: H * (1 - m) }], conf: 0, source: 'full' };
+    }
+    pick.quad = SC.refine(cv, rgba, pick.quad);
+    return pick;
+  };
+
+  /* ---------- flatten curved pages (books) ----------
+   * After the perspective warp, a curved page shows bent top/bottom edges with background
+   * peeking in. Fit those edges and stretch each column so both become straight. */
+  SC.dewarp = function (cv, rgba) {
+    const W = rgba.cols, H = rgba.rows;
+    const sc = Math.min(1, 500 / Math.max(W, H));
+    const rgb = new cv.Mat(), small = new cv.Mat();
+    cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB);
+    cv.resize(rgb, small, new cv.Size(Math.max(8, Math.round(W * sc)), Math.max(8, Math.round(H * sc))), 0, 0, cv.INTER_AREA);
+    rgb.delete();
+    const s = paperScore(cv, small), w = small.cols, h = small.rows;
+    small.delete();
+    cv.GaussianBlur(s, s, new cv.Size(0, 0), 2);
+    const bin = new cv.Mat();
+    cv.threshold(s, bin, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU);
+    const k = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(11, 11));
+    cv.morphologyEx(bin, bin, cv.MORPH_CLOSE, k); k.delete();
+    s.delete();
+    const bd = bin.data, band = Math.round(h * 0.14);
+    const top = [], bot = [];
+    for (let x = Math.round(w * 0.04); x < w * 0.96; x++) {
+      let t = -1, b = -1;
+      for (let y = 0; y < band; y++) if (bd[y * w + x] && bd[Math.min(h - 1, y + 2) * w + x]) { t = y; break; }
+      for (let y = h - 1; y > h - band; y--) if (bd[y * w + x] && bd[Math.max(0, y - 2) * w + x]) { b = y; break; }
+      if (t >= 0) top.push([x, t]); if (b >= 0) bot.push([x, b]);
+    }
+    bin.delete();
+    const fit = (P) => { // least-squares quadratic y = a x^2 + b x + c
+      if (P.length < w * 0.5) return null;
+      let S = [0, 0, 0, 0, 0], T = [0, 0, 0];
+      for (const [x0, y] of P) { const x = x0 / w; const xs = [1, x, x * x, x * x * x, x * x * x * x]; for (let i = 0; i < 5; i++) S[i] += xs[i]; T[0] += y; T[1] += y * x; T[2] += y * x * x; }
+      const M = [[S[0], S[1], S[2]], [S[1], S[2], S[3]], [S[2], S[3], S[4]]];
+      const det = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+      const D = det(M); if (Math.abs(D) < 1e-12) return null;
+      const sol = [0, 1, 2].map(j => det(M.map((r, i) => r.map((v, c) => c === j ? T[i] : v))) / D);
+      let err = 0; for (const [x0, y] of P) { const x = x0 / w; err += Math.abs(sol[0] + sol[1] * x + sol[2] * x * x - y); }
+      return { c: sol, err: err / P.length };
+    };
+    const ft = fit(top), fb = fit(bot);
+    const curve = f => { if (!f) return 0; const ys = [0, 0.25, 0.5, 0.75, 1].map(x => f.c[0] + f.c[1] * x + f.c[2] * x * x); return Math.max(...ys) - Math.min(...ys); };
+    const okT = ft && ft.err < h * 0.012 && curve(ft) > h * 0.008, okB = fb && fb.err < h * 0.012 && curve(fb) > h * 0.008;
+    if (!okT && !okB) { const o = new cv.Mat(); rgba.copyTo(o); return o; }
+    const mapX = new cv.Mat(H, W, cv.CV_32FC1), mapY = new cv.Mat(H, W, cv.CV_32FC1);
+    const mx = mapX.data32F, my = mapY.data32F;
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1);
+      const t = okT ? Math.max(0, (ft.c[0] + ft.c[1] * u + ft.c[2] * u * u) / sc) : 0;
+      const b = okB ? Math.min(H - 1, (fb.c[0] + fb.c[1] * u + fb.c[2] * u * u) / sc) : H - 1;
+      for (let y = 0; y < H; y++) { const i = y * W + x; mx[i] = x; my[i] = t + (b - t) * y / (H - 1); }
+    }
+    const out = new cv.Mat();
+    cv.remap(rgba, out, mapX, mapY, cv.INTER_LINEAR, cv.BORDER_REPLICATE);
+    mapX.delete(); mapY.delete();
+    return out;
+  };
+
+  /* Whole pipeline for one photo: outline -> warp -> flatten curve -> filter. */
+  SC.process = function (cv, rgba, opts) {
+    opts = opts || {};
+    const det = opts.quad ? { quad: opts.quad, conf: 1, source: 'manual' } : SC.detectBest(cv, rgba);
+    const warped = SC.warp(cv, rgba, det.quad, opts.maxSide || 3300);
+    const flat = opts.dewarp === false ? warped : SC.dewarp(cv, warped);
+    if (flat !== warped) warped.delete();
+    const out = SC.enhance(cv, flat, opts.filter || 'magicpro');
+    flat.delete();
+    return { quad: det.quad, conf: det.conf, source: det.source, out };
   };
 
   SC.rotate = function (cv, m, k) {

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Cam Scanner</string>
+    <string name="title_activity_main">Cam Scanner</string>
+    <string name="package_name">io.github.shihab97820.camscanner</string>
+    <string name="custom_url_scheme">io.github.shihab97820.camscanner</string>
+</resources>

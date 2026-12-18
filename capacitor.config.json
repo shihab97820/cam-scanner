@@ -1,0 +1,11 @@
+{
+  "appId": "io.github.shihab97820.camscanner",
+  "appName": "Cam Scanner",
+  "webDir": "capacitor-www",
+  "server": {
+    "url": "https://shihab97820.github.io/cam-scanner/",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": { "allowMixedContent": false, "backgroundColor": "#d32f2f" }
+}
