@@ -286,3 +286,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ocr-badge.online { background: #e7f6ec; color: #13803d; }
 .ocr-badge.offline { background: var(--accent-soft); color: var(--accent); }
 .tb[disabled] { opacity: .35; }
+
+/* 4 equal tabs + round camera button at the bottom right (above the tabs) */
+.bnav { justify-content: stretch; }
+.bnav .nb { flex: 1; }
+.scan-fab { position: absolute; right: 18px; bottom: calc(80px + var(--safe-b)); z-index: 6; width: 62px; height: 62px; border-radius: 50%; background: linear-gradient(145deg, #f0443a, #b3141b); color: #fff; display: grid; place-items: center; box-shadow: 0 6px 18px rgba(211, 47, 47, .45); }
+.scan-fab .ic { width: 28px; height: 28px; }
+.scan-fab:active { transform: scale(.94); }
+.upd-note { right: 92px; }

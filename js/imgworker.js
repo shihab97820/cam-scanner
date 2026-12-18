@@ -7,7 +7,7 @@ export class ImgWorker {
     this.failed = null;
     this.ready = new Promise((res, rej) => { this._res = res; this._rej = rej; });
     this.ready.catch(() => {});
-    this.w = new Worker('js/worker.js');
+    this.w = new Worker('js/filter-worker.js');
     this.w.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'ready') { this._res(); return; }

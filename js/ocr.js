@@ -1,7 +1,4 @@
-/* Extract Text: Bangla + English.
- * Online (when a Gemini key is set and internet works): Google Gemini reads the cleaned page.
- * Offline / fallback: Tesseract with the best-quality ben + eng models (downloaded once, then cached).
- */
+/* Extract Text: Bangla + English with Google Gemini (your own key, saved only on this phone). Needs internet. */
 import { $, esc, toast, Nav, showScreen } from './ui.js';
 import { copyText, shareText, saveBlob } from './native.js';
 
@@ -48,61 +45,6 @@ async function geminiOcr(blob, key, signal) {
   return text.replace(/^```[a-z]*\n?|```$/g, '');
 }
 
-/* ---------- offline: Tesseract (best models) ---------- */
-let tessP = null, tessLog = null;
-function loadScript(src) {
-  return new Promise((res, rej) => {
-    if (window.Tesseract) return res();
-    const s = document.createElement('script');
-    s.src = src; s.onload = res; s.onerror = () => rej(new Error('Text engine missing'));
-    document.head.appendChild(s);
-  });
-}
-async function tesseract() {
-  if (!tessP) {
-    tessP = (async () => {
-      await loadScript('lib/tesseract/tesseract.min.js');
-      const base = new URL('lib/tesseract/', location.href).href;
-      const w = await window.Tesseract.createWorker(['ben', 'eng'], 1, {
-        workerPath: base + 'worker.min.js', corePath: base, langPath: base + 'best', gzip: true,
-        workerBlobURL: false, cacheMethod: 'write', logger: m => { if (tessLog) tessLog(m); }
-      });
-      await w.setParameters({ preserve_interword_spaces: '1' });
-      return w;
-    })();
-    tessP.catch(() => { tessP = null; });
-  }
-  return tessP;
-}
-async function rotateBlob(blob, deg) {
-  const bmp = await createImageBitmap(blob);
-  const sw = deg % 180 !== 0;
-  const c = new OffscreenCanvas(sw ? bmp.height : bmp.width, sw ? bmp.width : bmp.height);
-  const x = c.getContext('2d');
-  x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
-  bmp.close();
-  return c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
-}
-async function tesseractOcr(blob, onProgress) {
-  tessLog = m => {
-    if (!onProgress) return;
-    if (m.status === 'recognizing text') onProgress(m.progress || 0, 'Reading text…');
-    else if (/load|download/i.test(m.status)) onProgress(m.progress || 0, 'Getting the text engine ready (first time only)…');
-  };
-  const w = await tesseract();
-  const img = await toJpeg(blob, 2400, 0.92);
-  let r = await w.recognize(img);
-  if (r.data.confidence < 65) { // page sideways or upside down?
-    for (const deg of [180, 90, 270]) {
-      const r2 = await w.recognize(await rotateBlob(img, deg));
-      if (r2.data.confidence > r.data.confidence + 8) r = r2;
-      if (r.data.confidence >= 75) break;
-    }
-  }
-  tessLog = null;
-  return r.data.text;
-}
-
 /* ---------- clean-up of common OCR mistakes ---------- */
 export function tidy(text) {
   let t = String(text || '').normalize('NFC').replace(/\r/g, '');
@@ -144,29 +86,21 @@ export async function openOcr(opts) {
   Nav.push('ocr', () => { closed = true; ctrl.abort(); showScreen(prev); });
 
   const key = getGeminiKey();
-  let mode = key && navigator.onLine ? 'online' : 'offline';
   const out = [];
+  const stop = (msg) => { $('#ocrProg').classList.add('hidden'); st.textContent = msg; };
+  if (!key) { stop('Add your Gemini API key in Account › Gemini API key to use Extract Text.'); return; }
+  if (!navigator.onLine) { stop('Internet needed for Extract Text.'); return; }
   for (let i = 0; i < pages.length; i++) {
     if (closed) return;
     const label = pages.length > 1 ? ` (page ${i + 1} of ${pages.length})` : '';
-    st.textContent = 'Cleaning the page…' + label;
-    let text = '';
+    st.textContent = 'Reading text…' + label;
+    let text;
     try {
       const img = await opts.getClean(pages[i]);
-      if (mode === 'online') {
-        st.textContent = 'Reading text online…' + label;
-        try { text = await geminiOcr(img, key, ctrl.signal); } catch (e) {
-          if (closed) return;
-          toast('Online reading failed (' + e.message.slice(0, 60) + '). Using offline.', 3500);
-          mode = 'offline';
-        }
-      }
-      if (mode === 'offline') {
-        text = await tesseractOcr(img, (f, msg) => { st.textContent = msg + label; bar.style.width = Math.round(((i + f) / pages.length) * 100) + '%'; });
-      }
+      text = await geminiOcr(img, key, ctrl.signal);
     } catch (e) {
       if (closed) return;
-      st.textContent = 'Text reading failed: ' + e.message;
+      stop(navigator.onLine ? 'Text reading failed: ' + e.message : 'Internet needed for Extract Text.');
       return;
     }
     text = tidy(text);
@@ -177,10 +111,9 @@ export async function openOcr(opts) {
   if (closed) return;
   const all = out.length > 1 ? out.map((t, i) => `— Page ${i + 1} —\n${t}`).join('\n\n') : (out[0] || '');
   $('#ocrProg').classList.add('hidden');
-  badge.textContent = mode === 'online' ? 'Online (accurate)' : 'Offline';
-  badge.className = 'ocr-badge ' + mode;
+  badge.textContent = 'Gemini';
+  badge.className = 'ocr-badge online';
   st.textContent = all.trim() ? 'Tap the text to correct it. Long-press to select part of it.' : 'No text found on this page.';
-  if (!key) st.textContent += ' Tip: add a Gemini key in Account for the most accurate Bangla.';
   ta.value = all;
   ta.classList.remove('hidden');
   document.querySelectorAll('#ocrBar button').forEach(b => { b.disabled = false; });

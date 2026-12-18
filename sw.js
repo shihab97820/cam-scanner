@@ -13,16 +13,11 @@ const SHARE_CACHE = 'cs-share';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css',
-  'js/app.js', 'js/ui.js', 'js/db.js', 'js/imgworker.js', 'js/camera.js', 'js/crop.js',
-  'js/worker.js', 'js/scan-core.js', 'js/editor.js', 'js/compose.js', 'js/export.js', 'js/update.js', 'js/native.js', 'js/ocr.js', 'fonts/Nikosh.ttf',
+  'js/app.js', 'js/ui.js', 'js/db.js', 'js/imgworker.js', 'js/crop.js',
+  'js/filter-worker.js', 'js/editor.js', 'js/compose.js', 'js/export.js', 'js/update.js', 'js/native.js', 'js/ocr.js', 'fonts/Nikosh.ttf',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
 ];
-const LIBS = [
-  'lib/opencv.js',
-  'lib/tesseract/tesseract.min.js', 'lib/tesseract/worker.min.js',
-  'lib/tesseract/tesseract-core-simd-lstm.wasm.js', 'lib/tesseract/tesseract-core-lstm.wasm.js'
-];
-// lib/tesseract/best/*.traineddata.gz (23 MB) are downloaded on the first Extract Text and then kept
+const LIBS = [];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {

@@ -2,14 +2,13 @@
 import { $, uid, icon, esc, fmtSize, fmtDate, toast, Nav, showScreen, confirmDlg, promptDlg, menuDlg, infoDlg, openCustomSheet } from './ui.js';
 import { DB } from './db.js';
 import { ImgWorker } from './imgworker.js';
-import { Camera } from './camera.js';
 import { CropEditor } from './crop.js';
 import { Editor, signaturePad } from './editor.js';
 import { renderFinal, hasEdits, rotateEdits, pageBlob, pageThumb } from './compose.js';
 import { readLaunchVersion, installedVersion, inApp, latestRelease, downloadApk, quietCheck, DIRECT_APK } from './update.js';
 import { isNative, Scanner, AppPlugin, b64toBlob, blobToB64, saveBlob, shareBlobs } from './native.js';
 import { openOcr, initOcrScreen, getGeminiKey, setGeminiKey } from './ocr.js';
-import { encodeAll, makePdf, download, safeName, shareFiles, canShareFiles, ocrPages } from './export.js';
+import { encodeAll, makePdf, download, safeName, shareFiles, canShareFiles } from './export.js';
 
 const FILTERS = [['original', 'Original'], ['lighten', 'Lighten'], ['enhance', 'Enhance'], ['magicpro', 'Magic Pro'], ['noshadow', 'No Shadow'], ['bw', 'B&W']];
 const ls = {
@@ -22,7 +21,7 @@ const S = {
   doc: null,
   pages: new Map(),
   mode: ls.get('mode', 'batch'),
-  filter: fixFilter(ls.get('filter', 'magicpro')),
+  filter: 'magicpro',      // every new scan starts with Magic Pro
   cur: 0,            // page index in page view
   insertAt: null,    // where new pages go (null = end)
   camFrom: 'home',
@@ -33,7 +32,7 @@ const S = {
   ffilter: 'all'
 };
 
-/* ---------- worker (browser engine) ---------- */
+/* ---------- filter worker (Magic Pro etc.) ---------- */
 let proc = null;
 const procW = () => proc || (proc = new ImgWorker('proc'));
 
@@ -59,62 +58,21 @@ function savePage(p) {
   return DB.putPage(rec).catch(e => toast('Storage error: ' + e.message));
 }
 
-/* ---------- scan engine: native OpenCV on Android, OpenCV.js worker in a browser ---------- */
-const qToArr = q => q.flatMap(p => [p.x, p.y]);
-const arrToQ = a => [0, 1, 2, 3].map(i => ({ x: a[i * 2], y: a[i * 2 + 1] }));
-async function nativePath(page) {
-  if (page.npath) return page.npath;
-  const r = await Scanner.writeTemp({ data: await blobToB64(page.src), ext: 'jpg' });
-  page.npath = r.path;
-  return r.path;
-}
-async function nativeCall(page, fn, args) {
-  try { return await Scanner[fn](Object.assign({ path: await nativePath(page) }, args)); } catch (e) {
-    // the cached photo file may have been cleaned up by Android: write it again once
-    page.npath = null;
-    return Scanner[fn](Object.assign({ path: await nativePath(page) }, args));
-  }
-}
-async function makeThumb(blob) {
-  const bmp = await createImageBitmap(blob);
-  const w = 360, h = Math.round(bmp.height * w / bmp.width);
-  const c = new OffscreenCanvas(w, h);
-  c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-  bmp.close();
-  return c.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
-}
-async function analyzePage(page) {
-  if (isNative) {
-    const r = await nativeCall(page, 'detect', {});
-    page.sw = r.width; page.sh = r.height; page.autoQuad = arrToQ(r.quad); page.conf = r.conf; page.source = r.source;
-  } else {
-    const r = await procW().call('analyze', { key: page.id, blob: page.src, portrait: page.portrait });
-    if (r.blob) page.src = r.blob;
-    page.sw = r.w; page.sh = r.h; page.autoQuad = r.quad; page.conf = r.conf; page.source = r.source;
-  }
-  if (!page.quad) page.quad = page.autoQuad;
+/* ---------- pages: ML Kit finds, crops and straightens; the worker applies the filter ---------- */
+async function pageSize(page) {
+  if (page.sw == null) { const r = await procW().call('size', { blob: page.src }); page.sw = r.w; page.sh = r.h; }
 }
 async function renderPage(page) {
-  if (isNative) {
-    const r = await nativeCall(page, 'process', { quad: page.quad ? qToArr(page.quad) : null, filter: page.filter, rotate: page.rot || 0, original: true, dewarp: page.flat !== false });
-    if (!page.quad) { page.quad = arrToQ(r.quad); page.autoQuad = page.quad; page.conf = r.conf; page.source = r.source; page.sw = r.width; page.sh = r.height; }
-    const pg = r.pages[0];
-    page.out = b64toBlob(pg.image); page.orig = b64toBlob(pg.original); page.w = pg.width; page.h = pg.height;
-    page.thumb = await makeThumb(page.out);
-  } else {
-    const r = await procW().call('render', { key: page.id, blob: page.src, quad: page.quad, filter: page.filter, rot: page.rot, original: true, dewarp: page.flat !== false });
-    page.out = r.blob; page.thumb = r.thumb; page.orig = r.orig; page.w = r.w; page.h = r.h;
-  }
+  await pageSize(page);
+  const r = await procW().call('render', { blob: page.src, quad: page.quad, sw: page.sw, sh: page.sh, filter: page.filter, rot: page.rot || 0, original: true });
+  page.out = r.blob; page.thumb = r.thumb; page.orig = r.orig; page.w = r.w; page.h = r.h;
   await updateFinal(page);
 }
 /* Magic Pro image of a page (for text reading) */
 async function cleanImage(page) {
   if (page.filter === 'magicpro' && page.out) return page.out;
-  if (isNative) {
-    const r = await nativeCall(page, 'process', { quad: page.quad ? qToArr(page.quad) : null, filter: 'magicpro', rotate: page.rot || 0, maxSide: 2600 });
-    return b64toBlob(r.pages[0].image);
-  }
-  const r = await enqueue(() => procW().call('render', { key: page.id, blob: page.src, quad: page.quad, filter: 'magicpro', rot: page.rot, maxSide: 2600 }));
+  await pageSize(page);
+  const r = await enqueue(() => procW().call('render', { blob: page.src, quad: page.quad, sw: page.sw, sh: page.sh, filter: 'magicpro', rot: page.rot || 0, maxSide: 2400 }));
   return r.blob;
 }
 async function updateFinal(page) {
@@ -128,7 +86,6 @@ function processPage(page, analyze) {
   page.busy = true; refreshPage(page);
   return page._job = enqueue(async () => {
     try {
-      if (analyze || (!isNative && page.sw == null)) await analyzePage(page);
       await renderPage(page);
     } catch (e) {
       console.error(e);
@@ -266,7 +223,7 @@ document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => quickActi
 function quickAction(a) {
   if (a === 'scan' || a === 'single') startScan('single');
   else if (a === 'batch' || a === 'book' || a === 'id') startScan(a);
-  else if (a === 'import') { newDoc(); S.insertAt = null; S.after = null; pickImages('home'); }
+  else if (a === 'import') startScan('batch');
   else if (a === 'text') startScan('single', 'text');
   else if (a === 'sign') startScan('single', 'sign');
   else if (a === 'all') setTab('tools');
@@ -278,7 +235,7 @@ function renderAccount() {
   const t = ls.get('theme', 'auto');
   document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   $('#gemKey').value = getGeminiKey();
-  $('#gemState').textContent = getGeminiKey() ? 'Key saved. Text is read online when internet is available.' : 'No key: text is read offline.';
+  $('#gemState').textContent = getGeminiKey() ? 'Key saved on this phone.' : 'No key yet: Extract Text needs one.';
   if (isNative) Scanner.appInfo().then(i => { $('#accVersion').textContent = 'Version ' + i.versionName; }).catch(() => {});
 }
 $('#themeSeg').onclick = e => {
@@ -294,92 +251,78 @@ $('#gemSave').onclick = () => {
 };
 $('#accUpdate').onclick = () => checkUpdate(true);
 
-/* ================= SCAN: camera -> scan line -> clean page ================= */
-const MODE_HINT = { single: 'Tap the button to scan', batch: 'Batch: scan each page, then tap Done', book: 'Book: scan the open book', id: 'Scan the FRONT of the card' };
-function startScan(mode, after) { newDoc(); S.insertAt = null; S.after = after || null; openCamera('home', mode); }
-
-async function askCamera() {
-  if (ls.get('camAsked', '') === '1') return true;
-  const ok = await confirmDlg('Camera access', 'Cam Scanner uses the camera only to scan your documents. Photos never leave your phone.', 'Continue');
-  if (ok) ls.set('camAsked', '1');
-  return ok;
+/* ================= SCAN: ML Kit -> scan line -> Magic Pro ================= */
+const pad = n => String(n).padStart(2, '0');
+async function autoName() {
+  const d = new Date();
+  const base = `Scan ${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
+  const names = new Set((await allDocs()).map(x => x.name));
+  if (!names.has(base)) return base;
+  for (let i = 2; ; i++) if (!names.has(`${base} (${i})`)) return `${base} (${i})`;
 }
+function startScan(mode, after) { newDoc(); S.insertAt = null; S.after = after || null; openCamera('home', mode); }
+/* from: 'home' (new document), 'doc' or 'page' (add pages) */
 async function openCamera(from, mode) {
   S.camFrom = from;
-  if (mode) setMode(mode);
-  if (isNative) return nativeScan(from, S.mode);
-  showScreen('camera');
-  Nav.push('camera', closeCamera);
-  updateCamThumb();
-  if (!await askCamera()) { Nav.back(); return; }
-  if (Nav.top() !== 'camera') return;
-  await startCamera();
-}
-async function nativeScan(from, mode) {
-  if (!await askCamera()) return;
-  try {
-    if (mode === 'id') {
-      const a = await Scanner.capture({ hint: 'Scan the FRONT of the card' });
-      if (!a.paths.length) return;
-      const b = await Scanner.capture({ hint: 'Now scan the BACK of the card' });
-      if (!b.paths.length) return;
-      return idCardNative(a.paths[0], b.paths[0], from);
-    }
-    const r = await Scanner.capture({ multi: mode === 'batch' || mode === 'book', hint: MODE_HINT[mode] });
-    if (!r.paths.length) { if (r.error === 'permission') toast('Camera permission is needed to scan', 3000); return; }
-    const pages = [];
-    for (const path of r.paths) {
-      if (mode === 'book') pages.push(...await bookPagesNative(path));
-      else {
-        const blob = b64toBlob((await Scanner.readFile({ path })).data);
-        pages.push(await addPage(blob, { npath: path, filter: S.filter }));
-      }
-    }
-    await scanReveal(pages, from, mode);
-  } catch (e) { toast('Scan failed: ' + e.message, 3500); }
-}
-async function bookPagesNative(path) {
-  const r = await Scanner.process({ path, filter: 'original', book: true });
-  const out = [];
-  for (const pg of r.pages) {
-    const blob = b64toBlob(pg.image);
-    const p = await addPage(blob, { filter: S.filter, sw: pg.width, sh: pg.height });
-    p.quad = [{ x: 0, y: 0 }, { x: pg.width - 1, y: 0 }, { x: pg.width - 1, y: pg.height - 1 }, { x: 0, y: pg.height - 1 }];
-    p.autoQuad = p.quad; p.conf = 1; p.source = 'book';
-    out.push(p);
+  S.mode = mode || 'batch';
+  const limit = mode === 'single' ? 1 : mode === 'id' ? 2 : 50;
+  let images = [];
+  if (isNative) {
+    try { images = (await Scanner.scan({ pageLimit: limit, gallery: true })).pages.map(b => b64toBlob(b)); }
+    catch (e) { toast(e.message, 4000); return; }
+  } else {
+    images = await pickFiles(limit > 1);   // browser: no ML Kit, use photos as they are
   }
-  return out;
+  if (!images.length) return;
+  await addScanned(images, from, mode);
+}
+function pickFiles(multi) {
+  return new Promise(res => {
+    const fi = document.createElement('input');
+    fi.type = 'file'; fi.accept = 'image/*'; fi.multiple = multi;
+    fi.onchange = () => res([...fi.files]);
+    fi.click();
+  });
+}
+async function addScanned(images, from, mode) {
+  if (from === 'home' && !S.doc.name) S.doc.name = await autoName();
+  const pages = [];
+  if (mode === 'id' && images.length === 2) pages.push(await idCard(images));
+  else for (const b of images) {
+    if (mode === 'book') {
+      const r = await procW().call('book', { blob: b });
+      pages.push(await addPage(r.left, { filter: S.filter }), await addPage(r.right, { filter: S.filter }));
+    } else pages.push(await addPage(b, { filter: S.filter }));
+  }
+  await DB.putDoc(S.doc);
+  await scanReveal(pages, from, mode);
 }
 /* ID card front + back on one A4 page at real card size (85.6 x 54 mm, 300 dpi) */
-async function idCardNative(pathA, pathB, from) {
+async function idCard(images) {
   const W = 2480, H = 3508, CW = 1011, CH = 638;
   const c = new OffscreenCanvas(W, H), x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-  let i = 0;
-  for (const path of [pathA, pathB]) {
-    const r = await Scanner.process({ path, filter: S.filter === 'original' ? 'magicpro' : S.filter });
-    let bmp = await createImageBitmap(b64toBlob(r.pages[0].image));
-    let w = bmp.width, h = bmp.height, rot = h > w;
+  for (let i = 0; i < 2; i++) {
+    const r = await procW().call('render', { blob: images[i], filter: 'magicpro' });
+    const bmp = await createImageBitmap(r.blob);
+    let w = bmp.width, h = bmp.height; const rot = h > w;
     if (rot) [w, h] = [h, w];
-    const s = Math.min(CW / w, CH / h), dw = w * s, dh = h * s, dx = (W - dw) / 2, dy = [H * 0.2, H * 0.56][i++];
+    const s = Math.min(CW / w, CH / h), dw = w * s, dh = h * s, dx = (W - dw) / 2, dy = [H * 0.2, H * 0.56][i];
     x.save(); x.translate(dx + dw / 2, dy + dh / 2); if (rot) x.rotate(-Math.PI / 2);
     x.drawImage(bmp, -(rot ? dh : dw) / 2, -(rot ? dw : dh) / 2, rot ? dh : dw, rot ? dw : dh); x.restore();
     bmp.close();
   }
   const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
-  const p = await addPage(blob, { filter: 'original', sw: W, sh: H });
-  p.quad = [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }]; p.conf = 1; p.flat = false;
-  await scanReveal([p], from, 'id');
+  return addPage(blob, { filter: 'original' });
 }
 
-/* Processing screen: the photo with a moving scan line, then the clean page appears behind the line. */
+/* Processing screen: the scan with a moving line while Magic Pro is applied, then the clean page appears behind the line. */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function fitBox(w, h) {
   const st = $('#procStage').getBoundingClientRect();
   const s = Math.min((st.width - 32) / w, (st.height - 32) / h);
   Object.assign($('#procBox').style, { width: Math.round(w * s) + 'px', height: Math.round(h * s) + 'px' });
 }
-async function imgSize(blob) { const b = await createImageBitmap(blob); const r = [b.width, b.height]; b.close(); return r; }
 async function scanReveal(pages, from, mode) {
   const prev = document.querySelector('.screen.active').id;
   let cancelled = false;
@@ -390,22 +333,20 @@ async function scanReveal(pages, from, mode) {
     if (cancelled) break;
     const p = pages[i];
     $('#procTitle').textContent = pages.length > 1 ? `Scanning ${i + 1} of ${pages.length}` : 'Scanning…';
-    $('#procHint').textContent = 'Finding the page and cleaning it…';
-    fitBox(...await imgSize(p.src));
+    $('#procHint').textContent = 'Making the page clean…';
+    await pageSize(p);
+    fitBox(p.sw, p.sh);
     A.src = urlFor('pa:' + p.id, p.src); B.removeAttribute('src');
     B.style.clipPath = 'inset(0 0 100% 0)';
     line.style.top = '0'; line.classList.add('loop');
-    const t0 = Date.now();
-    await processPage(p, !p.quad);
+    await processPage(p);
     if (cancelled) break;
     line.classList.remove('loop');
     if (!p.out) continue;
-    // phase 2: straight page; the clean version is revealed behind the line
     fitBox(p.w, p.h);
-    A.src = urlFor('po:' + p.id, p.orig || p.out); B.src = urlFor('pb:' + p.id, p.out);
-    await Promise.all([A.decode().catch(() => {}), B.decode().catch(() => {})]);
-    const dur = pages.length > 1 ? 700 : Math.max(900, 1800 - (Date.now() - t0) / 2);
-    const start = performance.now();
+    B.src = urlFor('pb:' + p.id, p.out);
+    await B.decode().catch(() => {});
+    const dur = pages.length > 1 ? 450 : 900, start = performance.now();
     await new Promise(res => {
       const step = now => {
         const f = Math.min(1, (now - start) / dur), e = f < .5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
@@ -415,165 +356,24 @@ async function scanReveal(pages, from, mode) {
       };
       requestAnimationFrame(step);
     });
-    $('#procHint').textContent = 'Done';
-    await sleep(pages.length > 1 ? 150 : 350);
+    await sleep(pages.length > 1 ? 80 : 200);
   }
   if (cancelled) return;
-  const first = pages[0];
-  Nav.back(1, () => afterScan(pages, from, mode, first));
+  Nav.back(1, () => afterScan(pages, from, mode, pages[0]));
 }
 function afterScan(pages, from, mode, first) {
-  const unsure = first && (first.source === 'full' || (first.conf || 0) < 0.35) && mode !== 'id' && first.source !== 'book';
-  const show = () => {
-    if (from === 'home') openDocScreen();
-    else if (from === 'doc') renderDoc();
-    if (pages.length === 1 || mode === 'single') openPageById(first.id, true);
-    else if (from === 'page') showPage();
-    if (S.after === 'text') { const a = S.after; S.after = null; if (a) extractText([first]); }
-    else if (S.after === 'sign') { S.after = null; openEditor(first, { panel: 'sign' }); }
-  };
-  if (unsure) {
-    // not sure where the paper is: let the user place the corners (best guess already set)
-    openCrop(first, {
-      from: 'scan',
-      onNext: () => { first.autoQuad = first.autoQuad || first.quad; processPage(first); Nav.back(1, show); },
-      onCancel: () => show()
-    });
-  } else show();
-}
-
-/* ---------- browser camera (manual shutter) ---------- */
-const video = $('#camVideo'), overlay = $('#camOverlay');
-const cam = new Camera(video);
-const C = { on: false, capturing: false };
-async function startCamera() {
-  setHint('Starting camera…');
-  try {
-    await cam.start();
-  } catch (e) {
-    const msg = e.name === 'NotAllowedError' || e.name === 'SecurityError'
-      ? 'Camera permission is blocked. Allow it in phone Settings › Apps › Cam Scanner › Permissions, then try again.'
-      : e.name === 'NotFoundError' ? 'No camera was found on this phone.'
-        : e.name === 'NotReadableError' ? 'The camera is being used by another app. Close that app and try again.'
-          : 'The camera could not start (' + (e.message || e.name) + ').';
-    setHint('Camera not available');
-    await infoDlg('Camera problem', `<p>${esc(msg)}</p><p>You can still use Import to scan photos from your gallery.</p>`);
-    if (Nav.top() === 'camera') Nav.back();
-    return;
-  }
-  if (Nav.top() !== 'camera' || document.hidden) { cam.stop(); return; }
-  $('#camTorch').classList.toggle('hidden', !cam.canFlash);
-  updateTorchBtn();
-  C.on = true;
-  setHint(MODE_HINT[S.mode] || 'Tap the button to scan');
-}
-function stopCamera() { C.on = false; cam.stop(); }
-function closeCamera() {
-  stopCamera();
-  if (S.noCamClose) { S.noCamClose = false; showScreen(S.camFrom === 'page' ? 'page' : S.camFrom === 'doc' ? 'doc' : 'home'); return; }
-  if (S.camFrom === 'home') {
-    if (S.doc && S.doc.pages.length) openDocScreen(); else { showScreen('home'); renderHome(); }
-  } else if (S.camFrom === 'page') { showScreen('page'); showPage(); } else { showScreen('doc'); renderDoc(); }
-}
-document.addEventListener('visibilitychange', () => {
-  if (Nav.top() !== 'camera') return;
-  if (document.hidden) { if (C.on) stopCamera(); } else if (!C.on) startCamera();
-});
-function setHint(t) { $('#camHint').textContent = t; }
-function setMode(m) {
-  S.mode = m; ls.set('mode', m);
-  document.querySelectorAll('#camModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-}
-function updateTorchBtn() {
-  const b = $('#camTorch');
-  b.classList.toggle('on', cam.torch);
-  b.querySelector('use').setAttribute('href', cam.torch ? '#i-flash' : '#i-flashoff');
-}
-function updateCamThumb() {
-  const n = S.doc ? S.doc.pages.length : 0;
-  const t = $('#camThumb');
-  t.querySelector('.badge').textContent = n;
-  t.style.visibility = n === 0 ? 'hidden' : 'visible';
-  if (n) {
-    const p = S.pages.get(S.doc.pages[S.insertAt == null ? n - 1 : Math.max(0, S.insertAt - 1)]);
-    if (p) t.querySelector('img').src = urlFor('cam:' + p.id, pageThumb(p));
-  }
-}
-$('#camClose').onclick = () => Nav.back();
-$('#camDone').onclick = () => Nav.back();
-$('#camThumb').onclick = () => Nav.back();
-$('#camTorch').onclick = async () => { await cam.setTorch(!cam.torch); updateTorchBtn(); };
-$('#camModes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setMode(b.dataset.mode); setHint(MODE_HINT[b.dataset.mode]); idShots = []; } });
-$('#camShutter').onclick = () => capture();
-let idShots = [];
-async function capture() {
-  if (C.capturing || !C.on) return;
-  C.capturing = true;
-  const fx = $('#camFlashFx');
-  fx.classList.add('go'); setTimeout(() => fx.classList.remove('go'), 60);
-  if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) { /* ignore */ }
-  try {
-    const { blob } = await cam.takePhoto();
-    if (!blob) throw new Error('No image');
-    const portrait = video.videoHeight > video.videoWidth;
-    if (S.mode === 'id') { await captureId(blob); return; }
-    if (S.mode === 'book') { await captureBook(blob, portrait); return; }
-    const page = await addPage(blob, { portrait, filter: S.filter });
-    updateCamThumb();
-    if (S.mode === 'single') {
-      stopCamera();
-      S.noCamClose = true;
-      Nav.back(1, () => scanReveal([page], S.camFrom, 'single'));
-    } else {
-      processPage(page, true);
-      setHint(`Page ${S.doc.pages.length} added`);
-    }
-  } catch (e) {
-    toast('Capture failed: ' + (e.message || e), 3000);
-  } finally {
-    setTimeout(() => { C.capturing = false; }, 500);
-  }
-}
-async function captureId(blob) {
-  idShots.push(blob);
-  if (idShots.length === 1) { setHint('Now scan the BACK of the card'); toast('Front done. Turn the card over.', 2500); return; }
-  const blobs = idShots; idShots = [];
-  setHint('Making ID page…');
-  const r = await enqueue(() => procW().call('idcard', { blobs, filter: S.filter === 'original' ? 'magicpro' : S.filter }));
-  const page = await addPage(r.blob, { filter: 'original', sw: r.w, sh: r.h, flat: false });
-  page.quad = [{ x: 0, y: 0 }, { x: r.w - 1, y: 0 }, { x: r.w - 1, y: r.h - 1 }, { x: 0, y: r.h - 1 }];
-  processPage(page);
-  updateCamThumb();
-  setHint('ID page added');
-}
-async function captureBook(blob, portrait) {
-  setHint('Splitting pages…');
-  const key = uid();
-  const r = await enqueue(async () => {
-    const a = await procW().call('analyze', { key, blob, portrait });
-    return procW().call('book', { key, blob: a.blob || blob });
-  });
-  procW().call('drop', { key }).catch(() => {});
-  for (const [b, w] of [[r.left, r.lw], [r.right, r.rw]]) {
-    const page = await addPage(b, { filter: S.filter, sw: w, sh: r.h });
-    page.quad = [{ x: 0, y: 0 }, { x: w - 1, y: 0 }, { x: w - 1, y: r.h - 1 }, { x: 0, y: r.h - 1 }];
-    page.autoQuad = page.quad;
-    processPage(page);
-  }
-  updateCamThumb();
-  setHint(S.doc.pages.length + ' pages');
+  if (from === 'home') openDocScreen();
+  else if (from === 'doc') renderDoc();
+  if (pages.length === 1) openPageById(first.id, true);
+  else if (from === 'page') showPage();
+  if (S.after === 'text') { S.after = null; extractText([first]); }
+  else if (S.after === 'sign') { S.after = null; openEditor(first, { panel: 'sign' }); }
 }
 
 /* ================= CROP (corner adjust) ================= */
-const crop = new CropEditor({
-  onSnap: async (quad) => {
-    const p = cropCtx && cropCtx.page;
-    if (!p || isNative) return null;
-    const r = await procW().call('snap', { key: p.id, blob: p.src, quad });
-    return r.quad;
-  }
-});
+const crop = new CropEditor({ onSnap: async () => null });
 let cropCtx = null;
+const fullQuad = p => [{ x: 0, y: 0 }, { x: p.sw - 1, y: 0 }, { x: p.sw - 1, y: p.sh - 1 }, { x: 0, y: p.sh - 1 }];
 async function openCrop(page, ctx) {
   cropCtx = Object.assign({ page, done: false }, ctx);
   const prev = document.querySelector('.screen.active').id;
@@ -585,15 +385,15 @@ async function openCrop(page, ctx) {
     if (c && !c.done && c.onCancel) c.onCancel();
   });
   try {
-    if (page.sw == null || !page.autoQuad) await enqueue(() => analyzePage(page));
+    await pageSize(page);
     if (!cropCtx || cropCtx.page !== page) return;
-    await crop.open(urlFor('src:' + page.id, page.src), page.sw, page.sh, page.quad || page.autoQuad);
+    await crop.open(urlFor('src:' + page.id, page.src), page.sw, page.sh, page.quad || fullQuad(page));
   } catch (e) {
     toast('Could not open image: ' + e.message, 3500);
   }
 }
 $('#cropBack').onclick = () => Nav.back();
-$('#cropAuto').onclick = () => { const p = cropCtx && cropCtx.page; if (p && p.autoQuad) crop.setQuad(p.autoQuad); };
+$('#cropAuto').onclick = () => { const p = cropCtx && cropCtx.page; if (p) crop.setQuad(fullQuad(p)); };
 $('#cropFull').onclick = () => crop.setQuad(crop.full());
 $('#cropOk').onclick = () => {
   if (!cropCtx || !crop.quad) return;
@@ -612,13 +412,7 @@ function openDocScreen() {
 async function onDocBack() {
   const doc = S.doc;
   showScreen('home');
-  if (doc && doc.pages.length && !doc.name) {
-    const r = await promptDlg('Save this scan', '', 'File name', 'Save', 'Discard');
-    if (r && r.value) { doc.name = r.value; await DB.putDoc(doc); toast('Saved'); }
-    else if (r && r.extra) {
-      if (await confirmDlg('Discard scan?', `All ${doc.pages.length} page(s) will be deleted.`, 'Discard', true)) await DB.deleteDoc(doc);
-    }
-  }
+  if (doc && doc.pages.length && !doc.name) { doc.name = await autoName(); await DB.putDoc(doc); }
   renderHome();
 }
 function renderDoc() {
@@ -644,18 +438,13 @@ function refreshPage(p) {
       if (!p.busy && w) w.remove();
     }
   } else if (active === 'page' && S.doc.pages[S.cur] === p.id) showPage();
-  else if (active === 'camera') updateCamThumb();
 }
 $('#docBack').onclick = () => Nav.back();
-$('#docAddCam').onclick = () => { S.insertAt = null; openCamera('doc', S.mode); };
-$('#docAddImg').onclick = () => { S.insertAt = null; pickImages('doc'); };
+$('#docAddCam').onclick = () => { S.insertAt = null; openCamera('doc', 'batch'); };
+$('#docAddImg').onclick = () => { S.insertAt = null; openCamera('doc', 'batch'); };
 $('#docSave').onclick = async () => {
   if (!S.doc.pages.length) { toast('Add a page first'); return; }
-  if (!S.doc.name) {
-    const r = await promptDlg('File name', '', 'e.g. Bank statement');
-    if (!r || !r.value) return;
-    S.doc.name = r.value;
-  }
+  if (!S.doc.name) S.doc.name = await autoName();
   await DB.putDoc(S.doc);
   toast('Saved');
   Nav.back();
@@ -773,8 +562,7 @@ $('#pageAdd').onclick = async () => {
   const v = await menuDlg([{ icon: 'camplus', label: 'Scan new page', value: 'cam' }, { icon: 'image', label: 'Import new page', value: 'img' },
     { icon: 'layer', label: 'Place image on this page', value: 'top' }]);
   S.insertAt = S.cur + 1;
-  if (v === 'cam') openCamera('page', S.mode === 'id' || S.mode === 'book' ? 'batch' : S.mode);
-  else if (v === 'img') pickImages('page');
+  if (v === 'cam' || v === 'img') openCamera('page', 'batch');
   else if (v === 'top') {
     const f = await pickOne();
     if (f) openEditor(curPage(), { addImage: f });
@@ -852,12 +640,8 @@ $('#filterBar').addEventListener('click', e => {
 
 /* small preview of a page with a filter (filter buttons) */
 async function smallRender(p, f) {
-  if (isNative) {
-    const r = await nativeCall(p, 'process', { quad: p.quad ? qToArr(p.quad) : null, filter: f, rotate: p.rot || 0, maxSide: 420, dewarp: p.flat !== false });
-    return b64toBlob(r.pages[0].image);
-  }
-  if (p.sw == null) await analyzePage(p);
-  const r = await procW().call('render', { key: p.id, blob: p.src, quad: p.quad, filter: f, rot: p.rot, maxSide: 500, quality: 0.7, dewarp: p.flat !== false });
+  await pageSize(p);
+  const r = await procW().call('render', { blob: p.src, quad: p.quad, sw: p.sw, sh: p.sh, filter: f, rot: p.rot || 0, maxSide: 500, quality: 0.7 });
   return r.thumb;
 }
 /* Compare: hold to see the photo before cleaning */
@@ -913,18 +697,15 @@ $('#fileInput').addEventListener('change', async () => {
 async function importFiles(files, from) {
   files = files.filter(f => !f.type || f.type.startsWith('image/'));
   if (!files.length) { toast('Please choose image files'); return; }
-  const pages = [];
-  for (const f of files) pages.push(await addPage(f, { filter: S.filter }));
-  await scanReveal(pages, from, pages.length === 1 ? 'single' : 'batch');
+  await addScanned(files, from, files.length === 1 ? 'single' : 'batch');
 }
 
 /* ================= SHARE TARGET (photos shared from other apps) ================= */
 async function nativeShared() {
   try {
     const r = await Scanner.getShared();
-    if (!r.paths || !r.paths.length) return;
-    const files = [];
-    for (const path of r.paths) files.push(new File([b64toBlob((await Scanner.readFile({ path })).data)], 'shared.jpg', { type: 'image/jpeg' }));
+    if (!r.images || !r.images.length) return;
+    const files = r.images.map(b => new File([b64toBlob(b)], 'shared.jpg', { type: 'image/jpeg' }));
     newDoc(); S.insertAt = null;
     await importFiles(files, 'home');
   } catch (e) { toast('Could not open shared image'); }
@@ -1049,7 +830,7 @@ $('#pageMore').onclick = async () => {
   if (v === 'sharepage') {
     const p = curPage();
     const name = safeName(S.doc.name || 'Scan') + '-' + (S.cur + 1) + '.jpg';
-    try { await shareFiles([new File([pageBlob(p)], name, { type: 'image/jpeg' })], name); } catch (e) { toast(e.message, 3000); }
+    try { await shareBlobs([{ blob: pageBlob(p), name }], name); } catch (e) { toast(e.message, 3000); }
     return;
   }
   await saveAction(v, [curPage()]);
@@ -1079,12 +860,33 @@ async function saveAction(v, only, shareFirst) {
   const pages = docPages(only);
   if (!pages.length) { toast('No pages'); return; }
   try { await ensureReady(pages); } catch (e) { toast(e.message); return; }
-  if (v === 'pdf') return pdfDialog(pages, shareFirst);
-  if (v === 'img') return imageDialog(pages);
+  if (v === 'pdf') return quickPdf(pages, shareFirst);
+  if (v === 'img') return quickImages(pages);
   if (v === 'txt' || v === 'copy') return extractText(pages);
 }
 
-/* --- PDF --- */
+/* --- PDF / images: saved straight away with the document's name --- */
+function docName() { return safeName(S.doc.name || 'Scan'); }
+async function quickPdf(pages, share) {
+  toast(share ? 'Preparing PDF…' : 'Saving PDF…');
+  try {
+    const enc = await encodeAll(pages, { quality: 0.85 });
+    const pdf = await makePdf(enc.enc, 'a4', S.doc.name || 'Scan');
+    const name = docName() + '.pdf';
+    if (share) await shareBlobs([{ blob: pdf, name }], name);
+    else toast('Saved to ' + await saveBlob(pdf, name) + ': ' + name, 3500);
+  } catch (e) { toast(e.message, 3500); }
+}
+async function quickImages(pages) {
+  try {
+    const enc = await encodeAll(pages, { quality: 0.9 });
+    let where = '';
+    for (let i = 0; i < enc.enc.length; i++) where = await saveBlob(enc.enc[i].blob, docName() + (pages.length > 1 ? '-' + (i + 1) : '') + '.jpg');
+    toast(`Saved ${pages.length} image${pages.length > 1 ? 's' : ''} to ${where}`, 3500);
+  } catch (e) { toast(e.message, 3500); }
+}
+
+/* --- PDF (old dialog, not used) --- */
 async function pdfDialog(pages, shareFirst) {
   const name = await askName();
   if (!name) return;
@@ -1175,47 +977,6 @@ async function imageDialog(pages) {
   ui.querySelector('[data-v=cancel]').onclick = () => Nav.back();
   ui.querySelector('[data-v=save]').onclick = () => act('save');
   ui.querySelector('[data-v=share]').onclick = () => act('share');
-}
-
-/* --- OCR text --- */
-async function textDialog(pages, copyOnly) {
-  const ui = await customSheet(`<h3>${copyOnly ? 'Copy text' : 'Save as Text'}</h3>
-    <p id="tStatus">Reading text (Bangla + English)…</p>
-    <div class="progress" id="tProg"><i></i></div>
-    <textarea class="ocr-text hidden" id="tText" spellcheck="false"></textarea>
-    <div class="row wrap"><button class="btn sec" data-v="cancel">Close</button>
-      <button class="btn sec" data-v="copy" disabled>${icon('copy')} Copy</button>
-      <button class="btn sec" data-v="share" disabled>${icon('share')}</button>
-      <button class="btn pri" data-v="save" disabled>Save .txt</button></div>`);
-  ui.querySelector('[data-v=cancel]').onclick = () => Nav.back();
-  let text = '';
-  try {
-    text = await ocrPages(pages, (f, label) => {
-      const st = ui.querySelector('#tStatus'); if (!st) return;
-      st.textContent = label; ui.querySelector('#tProg i').style.width = Math.round(f * 100) + '%';
-    });
-  } catch (e) {
-    const st = ui.querySelector('#tStatus'); if (st) st.textContent = 'Text reading failed: ' + e.message;
-    return;
-  }
-  if (!ui.isConnected || !ui.querySelector('#tText')) return;
-  ui.querySelector('#tProg').classList.add('hidden');
-  ui.querySelector('#tStatus').textContent = text.trim() ? 'You can correct the text before saving.' : 'No text found on this page.';
-  const ta = ui.querySelector('#tText');
-  ta.value = text; ta.classList.remove('hidden');
-  ui.querySelectorAll('button[disabled]').forEach(b => { b.disabled = false; });
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(ta.value); toast('Text copied'); }
-    catch (e) { ta.select(); document.execCommand('copy'); toast('Text copied'); }
-  };
-  ui.querySelector('[data-v=copy]').onclick = copy;
-  const file = async () => new File([ta.value], safeName(S.doc.name || 'Scan') + '.txt', { type: 'text/plain' });
-  ui.querySelector('[data-v=save]').onclick = async () => {
-    if (!S.doc.name) { const n = await askName(); if (!n) return; }
-    const f = await file(); download(f, f.name); toast('Saved: ' + f.name, 2500);
-  };
-  ui.querySelector('[data-v=share]').onclick = async () => { try { await shareFiles([await file()], 'Text'); } catch (e) { toast(e.message, 3000); } };
-  if (copyOnly && text.trim()) copy();
 }
 
 /* generic sheet with custom HTML; resolves with the sheet element once shown */

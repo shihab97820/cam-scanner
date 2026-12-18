@@ -113,7 +113,7 @@
         </section>
         <section class="card">
           <div class="card-h"><span class="dot"><svg class="ic"><use href="#i-key"/></svg></span>Gemini API key</div>
-          <p class="help">For the most accurate Bangla text. Free: open <b>aistudio.google.com/apikey</b>, sign in with Google, tap <b>Create API key</b>, copy it and paste it here. The key is saved only on this phone. Without a key, text is read offline.</p>
+          <p class="help">For the most accurate Bangla text. Free: open <b>aistudio.google.com/apikey</b>, sign in with Google, tap <b>Create API key</b>, copy it and paste it here. The key is saved only on this phone. Extract Text needs this key and internet.</p>
           <div class="keyrow"><input type="password" id="gemKey" placeholder="Paste your key" autocomplete="off"><button class="btn pri" id="gemSave">Save</button></div>
           <p class="help" id="gemState"></p>
         </section>
@@ -123,38 +123,12 @@
       </main>
     </div>
     <div class="upd-note hidden" id="updNote"><button class="upd-open" id="updOpen"><svg class="ic"><use href="#i-update"/></svg><span id="updNoteText">Update available</span></button><button class="ib" id="updClose" aria-label="Hide"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <button class="scan-fab" id="homeScan" aria-label="Scan"><svg class="ic"><use href="#i-camplus"/></svg></button>
     <nav class="bnav" id="bnav">
       <button class="nb on" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span>Home</span></button>
       <button class="nb" data-tab="files"><svg class="ic"><use href="#i-folder"/></svg><span>Files</span></button>
-      <button class="nfab" id="homeScan" aria-label="Scan"><svg class="ic"><use href="#i-camplus"/></svg></button>
       <button class="nb" data-tab="tools"><svg class="ic"><use href="#i-apps"/></svg><span>Tools</span></button>
       <button class="nb" data-tab="account"><svg class="ic"><use href="#i-user"/></svg><span>Account</span></button>
-    </nav>
-  </section>
-
-  <!-- CAMERA -->
-  <section id="camera" class="screen dark">
-    <div class="cam-stage" id="camStage">
-      <video id="camVideo" playsinline muted autoplay></video>
-      <canvas id="camOverlay"></canvas>
-      <div class="cam-hint" id="camHint">Starting camera…</div>
-      <div class="cam-flashfx" id="camFlashFx"></div>
-    </div>
-    <header class="bar cam-top">
-      <button class="ib" id="camClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
-      <div class="spacer"></div>
-      <button class="tb sm" id="camTorch"><svg class="ic"><use href="#i-flashoff"/></svg><span>Flash</span></button>
-    </header>
-    <div class="cam-modes" id="camModes">
-      <button data-mode="single">Single</button>
-      <button data-mode="batch" class="on">Batch</button>
-      <button data-mode="id">ID card</button>
-      <button data-mode="book">Book</button>
-    </div>
-    <nav class="bottom cam-bottom">
-      <button class="cam-thumb" id="camThumb" aria-label="Review"><img alt=""><b class="badge">0</b></button>
-      <button class="shutter" id="camShutter" aria-label="Capture"><svg viewBox="0 0 80 80" class="ring"><circle cx="40" cy="40" r="36"/></svg></button>
-      <button class="tb" id="camDone"><svg class="ic"><use href="#i-check"/></svg><span>Done</span></button>
     </nav>
   </section>
 
